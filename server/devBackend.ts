@@ -6,6 +6,7 @@ import path from "node:path";
 import { handleSeoAudit } from "./auditRunner";
 import { generateAuditPdfOnDisk } from "./pdfGenerator";
 import { enqueueOdJob, getAllOdJobs, getOdQueueStatus, retryJobCallback } from "./odQueue";
+import { executeDirectOdAudit } from "./directOdAudit";
 import { validateWebsiteUrl, validateCallbackUrl } from "./ssrfValidator";
 import type { AuditResult, OdAuditRequest } from "../src/types";
 
@@ -127,7 +128,7 @@ interface AuthCheckResult {
 }
 
 function checkOdAuth(req: IncomingMessage): { authorized: boolean; error?: string } {
-  const configuredSecret = (process.env.OD_INBOUND_SECRET || process.env.OD_SHARED_SECRET || "").trim();
+  const configuredSecret = (process.env.OD_INTERNAL_API_KEY || process.env.OD_INBOUND_SECRET || process.env.OD_SHARED_SECRET || "").trim();
   if (!configuredSecret) {
     console.warn("[OD Auth] OD_INBOUND_SECRET is not configured in environment. Refusing all requests (Fail-Closed).");
     return { authorized: false, error: "OD_INBOUND_SECRET not configured on server (Fail-Closed)." };
@@ -270,7 +271,13 @@ export function devBackendPlugin(): Plugin {
               return sendJson(res, 400, { error: parseError });
             }
 
-            // 3. Validate missing fields (C3)
+            // Direct synchronous audit request (Vercel & direct OD contract)
+            if (body.websiteUrl || body.website_url) {
+              const directResult = await executeDirectOdAudit(body);
+              return sendJson(res, directResult.statusCode, directResult.data);
+            }
+
+            // 3. Validate missing fields (C3: Asynchronous background queue flow)
             if (!body.leadId || !body.website || !body.callbackUrl) {
               return sendJson(res, 400, {
                 error: "Missing required fields: leadId, website, and callbackUrl are required.",

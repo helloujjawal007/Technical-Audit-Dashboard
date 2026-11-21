@@ -9,6 +9,14 @@
       "destination": "/api/get-ip"
     },
     {
+      "source": "/api/od/audit-request",
+      "destination": "/api/od/audit-request"
+    },
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/$1"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
