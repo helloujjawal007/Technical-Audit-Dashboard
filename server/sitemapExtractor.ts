@@ -1,7 +1,7 @@
 import { safeFetchWithSsrfCheck } from "./ssrfValidator";
 import type { SitemapExtractionResult, SitemapUrlEntry } from "../src/types";
 
-export const DEFAULT_MAX_SITEMAP_URLS = 50000;
+export const DEFAULT_MAX_SITEMAP_URLS = 5000000;
 
 export interface ExtractSitemapOptions {
   sitemapUrl?: string;

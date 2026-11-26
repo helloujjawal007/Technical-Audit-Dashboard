@@ -166,8 +166,8 @@ async function runTests() {
   console.log("✓ PASS: parseTextSitemap extracts valid URLs line by line");
 
   // 6. extractSitemapUrls engine test with raw XML
-  console.log("Test 6: extractSitemapUrls engine with raw XML input and 50,000 URL limit");
-  assert.equal(DEFAULT_MAX_SITEMAP_URLS, 50000);
+  console.log("Test 6: extractSitemapUrls engine with raw XML input and 5,000,000 URL limit");
+  assert.equal(DEFAULT_MAX_SITEMAP_URLS, 5000000);
   const directExtraction = await extractSitemapUrls({
     xml: sampleUrlset,
     sitemapUrl: "https://example.com/sitemap.xml",
