@@ -1,6 +1,8 @@
 import { safeFetchWithSsrfCheck } from "./ssrfValidator";
 import type { SitemapExtractionResult, SitemapUrlEntry } from "../src/types";
 
+export const DEFAULT_MAX_SITEMAP_URLS = 50000;
+
 export interface ExtractSitemapOptions {
   sitemapUrl?: string;
   url?: string;
@@ -281,7 +283,7 @@ async function discoverSitemapForDomain(baseUrl: string): Promise<{ content: str
  */
 export async function extractSitemapUrls(options: ExtractSitemapOptions): Promise<SitemapExtractionResult> {
   const startTime = Date.now();
-  const maxUrls = options.maxUrls || 5000;
+  const maxUrls = options.maxUrls || DEFAULT_MAX_SITEMAP_URLS;
   const warnings: string[] = [];
 
   // Case 1: Raw XML provided directly
@@ -296,7 +298,7 @@ export async function extractSitemapUrls(options: ExtractSitemapOptions): Promis
       const seen = new Set<string>();
 
       // Fetch each child sitemap
-      for (const child of childSitemaps.slice(0, 30)) {
+      for (const child of childSitemaps) {
         sitemapsChecked.push(child.loc);
         const childRes = await fetchSitemapUrl(child.loc);
         if (!childRes.content) {
@@ -307,7 +309,7 @@ export async function extractSitemapUrls(options: ExtractSitemapOptions): Promis
         if (isSitemapIndex(childRes.content)) {
           // Nested index
           const grandchildren = parseSitemapIndexXml(childRes.content);
-          for (const g of grandchildren.slice(0, 15)) {
+          for (const g of grandchildren) {
             sitemapsChecked.push(g.loc);
             const gRes = await fetchSitemapUrl(g.loc);
             if (gRes.content) {
@@ -461,7 +463,7 @@ export async function extractSitemapUrls(options: ExtractSitemapOptions): Promis
           if (isSitemapIndex(content)) {
             // Nested index (layer 2)
             const grandchildSitemaps = parseSitemapIndexXml(content);
-            for (const g of grandchildSitemaps.slice(0, 10)) {
+            for (const g of grandchildSitemaps) {
               sitemapsChecked.push(g.loc);
               const gRes = await fetchSitemapUrl(g.loc);
               if (gRes.content) {

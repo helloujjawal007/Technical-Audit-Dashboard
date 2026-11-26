@@ -227,7 +227,7 @@ export function SitemapExtractor({
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Extract, inspect, search, and export all page URLs from any sitemap or sitemap index.
+              Extract, inspect, search, and export up to 50,000 page URLs from any sitemap or sitemap index.
             </p>
           </div>
         </div>
@@ -564,6 +564,7 @@ export function SitemapExtractor({
                 <option value={50}>50 / page</option>
                 <option value={100}>100 / page</option>
                 <option value={500}>500 / page</option>
+                <option value={1000}>1,000 / page</option>
               </select>
             </div>
           </div>
