@@ -522,6 +522,7 @@ export function devBackendPlugin(): Plugin {
             let sitemapUrl: string | undefined;
             let xml: string | undefined;
             let maxUrls: number | undefined;
+            let maxSitemapLinks: number | undefined;
 
             if (req.method === "POST") {
               const { data: body, error: parseError } = await parseJsonBody(req);
@@ -531,18 +532,21 @@ export function devBackendPlugin(): Plugin {
               sitemapUrl = (body.sitemapUrl || body.url) as string | undefined;
               xml = (body.xml || body.sitemapXml) as string | undefined;
               if (typeof body.maxUrls === "number") maxUrls = body.maxUrls;
+              if (typeof body.maxSitemapLinks === "number") maxSitemapLinks = body.maxSitemapLinks;
             } else {
               const reqUrl = new URL(req.url || "/", "http://localhost");
               sitemapUrl = reqUrl.searchParams.get("sitemapUrl") || reqUrl.searchParams.get("url") || undefined;
               const m = reqUrl.searchParams.get("maxUrls");
               if (m) maxUrls = parseInt(m, 10);
+              const l = reqUrl.searchParams.get("maxSitemapLinks");
+              if (l) maxSitemapLinks = parseInt(l, 10);
             }
 
             if (!sitemapUrl && !xml) {
               return sendJson(res, 400, { success: false, error: "Missing required parameter: sitemapUrl or xml is required." });
             }
 
-            const result = await extractSitemapUrls({ sitemapUrl, xml, maxUrls });
+            const result = await extractSitemapUrls({ sitemapUrl, xml, maxUrls, maxSitemapLinks });
             return sendJson(res, result.success ? 200 : 422, result);
           }
 

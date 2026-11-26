@@ -2,6 +2,7 @@ import { safeFetchWithSsrfCheck } from "./ssrfValidator";
 import type { SitemapExtractionResult, SitemapUrlEntry } from "../src/types";
 
 export const DEFAULT_MAX_SITEMAP_URLS = 5000000;
+export const DEFAULT_MAX_SITEMAP_LINKS = 7;
 
 export interface ExtractSitemapOptions {
   sitemapUrl?: string;
@@ -9,6 +10,7 @@ export interface ExtractSitemapOptions {
   xml?: string;
   sitemapXml?: string;
   maxUrls?: number;
+  maxSitemapLinks?: number;
 }
 
 /**
@@ -284,6 +286,7 @@ async function discoverSitemapForDomain(baseUrl: string): Promise<{ content: str
 export async function extractSitemapUrls(options: ExtractSitemapOptions): Promise<SitemapExtractionResult> {
   const startTime = Date.now();
   const maxUrls = options.maxUrls || DEFAULT_MAX_SITEMAP_URLS;
+  const maxSitemapLinks = typeof options.maxSitemapLinks === "number" ? options.maxSitemapLinks : DEFAULT_MAX_SITEMAP_LINKS;
   const warnings: string[] = [];
 
   // Case 1: Raw XML provided directly
@@ -297,8 +300,13 @@ export async function extractSitemapUrls(options: ExtractSitemapOptions): Promis
       const pageEntries: SitemapUrlEntry[] = [];
       const seen = new Set<string>();
 
-      // Fetch each child sitemap
-      for (const child of childSitemaps) {
+      // Fetch each child sitemap up to maxSitemapLinks (7)
+      const targetChildSitemaps = childSitemaps.slice(0, maxSitemapLinks);
+      let childLinksTraversed = 0;
+
+      for (const child of targetChildSitemaps) {
+        if (childLinksTraversed >= maxSitemapLinks) break;
+        childLinksTraversed++;
         sitemapsChecked.push(child.loc);
         const childRes = await fetchSitemapUrl(child.loc);
         if (!childRes.content) {
@@ -307,9 +315,11 @@ export async function extractSitemapUrls(options: ExtractSitemapOptions): Promis
         }
 
         if (isSitemapIndex(childRes.content)) {
-          // Nested index
+          // Nested index - dig into grandchildren up to remaining allowance of 7 sitemap links
           const grandchildren = parseSitemapIndexXml(childRes.content);
           for (const g of grandchildren) {
+            if (childLinksTraversed >= maxSitemapLinks) break;
+            childLinksTraversed++;
             sitemapsChecked.push(g.loc);
             const gRes = await fetchSitemapUrl(g.loc);
             if (gRes.content) {
@@ -338,7 +348,7 @@ export async function extractSitemapUrls(options: ExtractSitemapOptions): Promis
             }
           }
         }
-        if (pageEntries.length >= maxUrls) break;
+        if (pageEntries.length >= maxUrls || childLinksTraversed >= maxSitemapLinks) break;
       }
 
       return {
@@ -390,13 +400,40 @@ export async function extractSitemapUrls(options: ExtractSitemapOptions): Promis
     targetUrl = "https://" + targetUrl;
   }
 
+  let isDirectSitemapUrl = false;
+  try {
+    const parsed = new URL(targetUrl);
+    isDirectSitemapUrl =
+      parsed.pathname.length > 1 &&
+      (/\.xml(\?|$)/i.test(parsed.pathname) ||
+       /\.txt(\?|$)/i.test(parsed.pathname) ||
+       /sitemap/i.test(parsed.pathname));
+  } catch {
+    isDirectSitemapUrl = /\.xml(\?|$)/i.test(targetUrl) || /sitemap/i.test(targetUrl);
+  }
+
   // Check if target URL looks like an XML file or just a domain
   const initialRes = await fetchSitemapUrl(targetUrl);
   let resolvedSitemapUrl = targetUrl;
   let sitemapContent = initialRes.content;
 
   if (!sitemapContent || (!isXmlContent(sitemapContent) && !sitemapContent.includes("http"))) {
-    // Attempt automatic discovery on the root domain
+    // If the user specified a specific sitemap URL, do NOT discover other sitemaps on the root domain
+    if (isDirectSitemapUrl) {
+      return {
+        success: false,
+        sitemapUrl: targetUrl,
+        totalUrls: 0,
+        urls: [],
+        urlStrings: [],
+        sitemapsChecked: [targetUrl],
+        isIndex: false,
+        error: `Could not retrieve the specified sitemap at ${targetUrl} (${initialRes.error || "404 Not Found"}). Crawling was strictly restricted to this provided URL.`,
+        durationMs: Date.now() - startTime,
+      };
+    }
+
+    // Only if a bare domain was entered without a sitemap path, attempt discovery
     const discovered = await discoverSitemapForDomain(targetUrl);
     if (discovered) {
       sitemapContent = discovered.content;
@@ -437,13 +474,15 @@ export async function extractSitemapUrls(options: ExtractSitemapOptions): Promis
       }
     }
   } else {
-    // Sitemap index: parse child sitemaps and recursively fetch
+    // Sitemap index: parse child sitemaps and recursively fetch up to maxSitemapLinks (7)
     const childSitemaps = parseSitemapIndexXml(sitemapContent);
+    const targetChildSitemaps = childSitemaps.slice(0, maxSitemapLinks);
+    let childLinksTraversed = 0;
 
     // Fetch child sitemaps in concurrent chunks of 5
     const chunkSize = 5;
-    for (let i = 0; i < childSitemaps.length && pageEntries.length < maxUrls; i += chunkSize) {
-      const chunk = childSitemaps.slice(i, i + chunkSize);
+    for (let i = 0; i < targetChildSitemaps.length && pageEntries.length < maxUrls && childLinksTraversed < maxSitemapLinks; i += chunkSize) {
+      const chunk = targetChildSitemaps.slice(i, Math.min(i + chunkSize, targetChildSitemaps.length));
       const fetchResults = await Promise.allSettled(
         chunk.map(async (child) => {
           sitemapsChecked.push(child.loc);
@@ -457,13 +496,16 @@ export async function extractSitemapUrls(options: ExtractSitemapOptions): Promis
       );
 
       for (const res of fetchResults) {
+        childLinksTraversed++;
         if (res.status === "fulfilled" && res.value.content) {
           const { childUrl, content } = res.value;
 
           if (isSitemapIndex(content)) {
-            // Nested index (layer 2)
+            // Nested index (layer 2) - dig into grandchildren up to remaining allowance of 7 sitemap links
             const grandchildSitemaps = parseSitemapIndexXml(content);
             for (const g of grandchildSitemaps) {
+              if (childLinksTraversed >= maxSitemapLinks) break;
+              childLinksTraversed++;
               sitemapsChecked.push(g.loc);
               const gRes = await fetchSitemapUrl(g.loc);
               if (gRes.content) {
@@ -496,7 +538,7 @@ export async function extractSitemapUrls(options: ExtractSitemapOptions): Promis
         } else if (res.status === "fulfilled" && res.value.error) {
           warnings.push(`Child sitemap ${res.value.childUrl} could not be loaded: ${res.value.error}`);
         }
-        if (pageEntries.length >= maxUrls) break;
+        if (pageEntries.length >= maxUrls || childLinksTraversed >= maxSitemapLinks) break;
       }
     }
   }

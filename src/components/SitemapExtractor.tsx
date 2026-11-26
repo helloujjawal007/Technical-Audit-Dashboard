@@ -227,7 +227,7 @@ export function SitemapExtractor({
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Extract, inspect, search, and export up to 5,000,000 page URLs from any sitemap or sitemap index.
+              Crawls strictly the provided sitemap URL and digs into up to 7 child sitemap links (extracting up to 5,000,000 page URLs).
             </p>
           </div>
         </div>
@@ -413,7 +413,7 @@ export function SitemapExtractor({
                   className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 text-xs font-semibold hover:bg-emerald-100 border border-emerald-200/50 transition cursor-pointer"
                 >
                   <Layers className="w-3.5 h-3.5" />
-                  <span>{result.sitemapsChecked.length} Sitemaps Resolved</span>
+                  <span>{result.sitemapsChecked.length} Sitemaps Resolved (Max 7 Child Links)</span>
                   {showSitemapList ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                 </button>
               )}

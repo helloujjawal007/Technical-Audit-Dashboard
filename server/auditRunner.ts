@@ -643,8 +643,8 @@ async function fetchSitemapContent(url: string): Promise<string | null> {
   return null;
 }
 
-// Recursively resolve sitemaps: if root is a sitemap index, fetch child sitemaps (up to 2 layers)
-async function resolveAllSitemapUrls(rootXml: string, rootUrl: string): Promise<{ urls: string[]; sitemapsChecked: string[] }> {
+// Recursively resolve sitemaps: if root is a sitemap index, fetch child sitemaps (digs up to maxChildSitemaps = 7)
+async function resolveAllSitemapUrls(rootXml: string, rootUrl: string, maxChildSitemaps: number = 7): Promise<{ urls: string[]; sitemapsChecked: string[] }> {
   const sitemapsChecked: string[] = [rootUrl];
   const pageUrls: string[] = [];
   const seen = new Set<string>();
@@ -672,17 +672,22 @@ async function resolveAllSitemapUrls(rootXml: string, rootUrl: string): Promise<
 
   // Layer 1: sitemap index - get child sitemap URLs
   const childSitemapUrls = extractSitemapUrls(rootXml);
+  let childLinksTraversed = 0;
 
-  // Layer 2: fetch each child sitemap and extract page URLs
+  // Layer 2: fetch child sitemaps up to maxChildSitemaps (7)
   for (const childUrl of childSitemapUrls) {
+    if (childLinksTraversed >= maxChildSitemaps) break;
+    childLinksTraversed++;
     sitemapsChecked.push(childUrl);
     const childXml = await fetchSitemapContent(childUrl);
     if (!childXml) continue;
 
     if (isSitemapIndex(childXml)) {
-      // Nested sitemap index - fetch its children too (still within 2 layers of actual sitemaps)
+      // Nested sitemap index - continue digging up to remaining allowance of 7 sitemap links
       const grandchildUrls = extractSitemapUrls(childXml);
       for (const gUrl of grandchildUrls) {
+        if (childLinksTraversed >= maxChildSitemaps) break;
+        childLinksTraversed++;
         sitemapsChecked.push(gUrl);
         const gXml = await fetchSitemapContent(gUrl);
         if (gXml) {
@@ -3126,8 +3131,38 @@ export async function handleSeoAudit(body: Record<string, unknown>) {
   if (mode === "crawl") {
     let urls: string[] = [];
     let sitemapsChecked: string[] = [];
+
+    // Check if targetUrl is an explicit sitemap URL entered by the user
+    const isExplicitSitemapUrl =
+      /\.xml(\?|$)/i.test(targetUrl) ||
+      /\.txt(\?|$)/i.test(targetUrl) ||
+      /\/sitemap/i.test(targetUrl);
+
+    if (isExplicitSitemapUrl) {
+      // Crawl ONLY the exact sitemap URL that the user entered (digs up to 7 child sitemaps)
+      const directSitemapContent = await fetchSitemapContent(targetUrl);
+      if (directSitemapContent) {
+        const resolved = await resolveAllSitemapUrls(directSitemapContent, targetUrl, 7);
+        urls = resolved.urls;
+        sitemapsChecked = resolved.sitemapsChecked;
+      }
+
+      if (!urls || urls.length === 0) {
+        throw new Error(`The provided sitemap URL (${targetUrl}) contains zero crawlable page URLs or could not be loaded. Crawling was strictly restricted to this sitemap.`);
+      }
+
+      return {
+        urls: [...new Set(urls)],
+        sitemapUrl: targetUrl,
+        sitemapsChecked,
+        robotsContent,
+        sitemapContent: directSitemapContent,
+      };
+    }
+
+    // Otherwise, if a general domain was provided, look up origin sitemap
     if (sitemapContent) {
-      const resolved = await resolveAllSitemapUrls(sitemapContent, sitemapUrl || "");
+      const resolved = await resolveAllSitemapUrls(sitemapContent, sitemapUrl || "", 7);
       urls = resolved.urls;
       sitemapsChecked = resolved.sitemapsChecked;
     }

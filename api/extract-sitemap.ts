@@ -48,17 +48,21 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     let sitemapUrl: string | undefined;
     let xml: string | undefined;
     let maxUrls: number | undefined;
+    let maxSitemapLinks: number | undefined;
 
     if (req.method === "POST") {
       const body = await parseJsonBody(req);
       sitemapUrl = (body.sitemapUrl || body.url) as string | undefined;
       xml = (body.xml || body.sitemapXml) as string | undefined;
       if (typeof body.maxUrls === "number") maxUrls = body.maxUrls;
+      if (typeof body.maxSitemapLinks === "number") maxSitemapLinks = body.maxSitemapLinks;
     } else {
       const reqUrl = new URL(req.url || "/", "http://localhost");
       sitemapUrl = reqUrl.searchParams.get("sitemapUrl") || reqUrl.searchParams.get("url") || undefined;
       const m = reqUrl.searchParams.get("maxUrls");
       if (m) maxUrls = parseInt(m, 10);
+      const l = reqUrl.searchParams.get("maxSitemapLinks");
+      if (l) maxSitemapLinks = parseInt(l, 10);
     }
 
     if (!sitemapUrl && !xml) {
@@ -67,7 +71,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       return res.end(JSON.stringify({ success: false, error: "Missing required parameter: sitemapUrl or xml is required." }));
     }
 
-    const result = await extractSitemapUrls({ sitemapUrl, xml, maxUrls });
+    const result = await extractSitemapUrls({ sitemapUrl, xml, maxUrls, maxSitemapLinks });
 
     res.statusCode = result.success ? 200 : 422;
     res.setHeader("Content-Type", "application/json");

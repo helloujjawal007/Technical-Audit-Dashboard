@@ -10,6 +10,7 @@ import {
   parseTextSitemap,
   extractSitemapUrls,
   DEFAULT_MAX_SITEMAP_URLS,
+  DEFAULT_MAX_SITEMAP_LINKS,
 } from "../server/sitemapExtractor";
 
 // Helper to create a local HTTP server for testing the API handler
@@ -166,8 +167,9 @@ async function runTests() {
   console.log("✓ PASS: parseTextSitemap extracts valid URLs line by line");
 
   // 6. extractSitemapUrls engine test with raw XML
-  console.log("Test 6: extractSitemapUrls engine with raw XML input and 5,000,000 URL limit");
+  console.log("Test 6: extractSitemapUrls engine with raw XML input, 5M URL limit and 7 sitemap links limit");
   assert.equal(DEFAULT_MAX_SITEMAP_URLS, 5000000);
+  assert.equal(DEFAULT_MAX_SITEMAP_LINKS, 7);
   const directExtraction = await extractSitemapUrls({
     xml: sampleUrlset,
     sitemapUrl: "https://example.com/sitemap.xml",
@@ -177,6 +179,20 @@ async function runTests() {
   assert.equal(directExtraction.isIndex, false);
   assert.equal(directExtraction.urlStrings.length, 2);
   console.log("✓ PASS: extractSitemapUrls engine returns structured payload from raw XML");
+
+  // 6b. Sitemap Index with 12 child sitemaps caps digging at 7 child sitemaps
+  console.log("Test 6b: Sitemap Index caps digging at 7 child sitemaps");
+  const twelveChildIndex = `<?xml version="1.0" encoding="UTF-8"?>
+  <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+    ${Array.from({ length: 12 }, (_, i) => `<sitemap><loc>https://example.com/child-${i + 1}.xml</loc></sitemap>`).join("\n")}
+  </sitemapindex>`;
+  const indexExtraction = await extractSitemapUrls({
+    xml: twelveChildIndex,
+    sitemapUrl: "https://example.com/sitemap_index.xml",
+  });
+  // Root index (1) + up to 7 child sitemaps = at most 8 checked
+  assert.ok(indexExtraction.sitemapsChecked.length <= 8, `Expected <= 8 sitemaps checked, got ${indexExtraction.sitemapsChecked.length}`);
+  console.log("✓ PASS: Sitemap Index strictly digs into at most 7 child sitemap links");
 
   // 7. API Route Integration Tests
   const server = createTestServer();
