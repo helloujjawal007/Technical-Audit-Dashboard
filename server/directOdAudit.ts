@@ -23,6 +23,7 @@ export interface DirectOdAuditResponse {
   auditId: string;
   websiteUrl: string;
   score: number;
+  executiveSummary: string;
   metrics: {
     ttfbMs: number;
     performanceScore: number;
@@ -193,57 +194,76 @@ export function formatAuditContract(options: {
     titleStatus = `Optimal length (${title.length} chars)`;
   }
 
-  // 7. Human-readable keyTakeaways
+  // 7. Human-readable keyTakeaways (at least 7-10 descriptive issues with concrete examples)
   const keyTakeaways: string[] = [];
 
   // Core Web Vitals / Speed
   if (ttfbMs > 0) {
     if (ttfbMs <= 250) {
-      keyTakeaways.push(`Fast server response time: initial TTFB measured at ${ttfbMs}ms (optimal for crawling).`);
+      keyTakeaways.push(`Fast server response time: initial TTFB measured at ${ttfbMs}ms on ${websiteUrl} (Example: HTML returned in ${ttfbMs}ms, optimal for crawling).`);
     } else if (ttfbMs <= 500) {
-      keyTakeaways.push(`Moderate server response time (TTFB ${ttfbMs}ms); target is <200ms.`);
+      keyTakeaways.push(`Moderate server response time (TTFB ${ttfbMs}ms on ${websiteUrl}); Example: origin took ${ttfbMs}ms vs recommended <200ms target.`);
     } else {
-      keyTakeaways.push(`Slow server response time: high TTFB of ${ttfbMs}ms delays page paint and crawler discovery.`);
+      keyTakeaways.push(`Slow server response time: high TTFB of ${ttfbMs}ms delays page paint and crawler discovery (Example: ${websiteUrl} took ${ttfbMs}ms to respond vs <500ms target).`);
     }
   }
 
   // Schema.org LocalBusiness
   if (hasLocalBusinessSchema) {
-    keyTakeaways.push("Schema.org LocalBusiness JSON-LD structured data is active for Google Maps and local search visibility.");
+    keyTakeaways.push(`Schema.org LocalBusiness JSON-LD structured data is active on ${websiteUrl} (Example: detected valid JSON-LD entity markup for local search visibility).`);
   } else {
-    keyTakeaways.push("Missing Schema.org LocalBusiness structured data needed to qualify for Google Maps 3-Pack and local voice search.");
+    keyTakeaways.push(`Missing Schema.org LocalBusiness structured data needed for Google Maps 3-Pack and local search (Example: ${websiteUrl} lacks <script type="application/ld+json"> with "@type": "LocalBusiness").`);
   }
 
   // Title tag
   if (!title) {
-    keyTakeaways.push("Missing HTML <title> tag; search engines cannot determine page relevance in search results.");
+    keyTakeaways.push(`Missing HTML <title> tag on ${websiteUrl} (Example: add <title>Primary Service & Location | Brand</title> inside <head>).`);
   } else if (title.length < 30 || title.length > 60) {
-    keyTakeaways.push(`Title tag length (${title.length} chars) should be refined to 45-60 characters with primary keywords upfront.`);
+    keyTakeaways.push(`Title tag length (${title.length} chars) should be refined to 45-60 characters (Example: current <title> on ${websiteUrl} is "${title.slice(0, 65)}").`);
   } else {
-    keyTakeaways.push(`Primary title tag is well-optimized at ${title.length} characters.`);
+    keyTakeaways.push(`Primary title tag is well-optimized at ${title.length} characters (Example: "${title.slice(0, 65)}").`);
   }
 
   // Meta description
   if (!result.description || !result.description.trim()) {
-    keyTakeaways.push("Missing meta description tag, reducing search snippet click-through rate (CTR) in organic SERPs.");
+    keyTakeaways.push(`Missing meta description tag on ${websiteUrl}, reducing search snippet CTR (Example: add <meta name="description" content="140-160 char service summary...">).`);
   }
 
   // Missing image alt tags
   if (missingAltCount > 0) {
-    keyTakeaways.push(`${missingAltCount} image(s) lack descriptive alt text, hindering image SEO and accessibility.`);
+    const firstMissingImg = Array.isArray(result.images) ? result.images.find((img) => !img.alt || !img.alt.trim()) : undefined;
+    const imgExample = firstMissingImg?.src ? `e.g. "${firstMissingImg.src}" lacks alt="..."` : `e.g. <img src="image.jpg"> without descriptive alt text`;
+    keyTakeaways.push(`${missingAltCount} image(s) lack descriptive alt text, hindering image SEO and accessibility (Example on ${websiteUrl}: ${imgExample}).`);
   }
 
   // H1 Structure
   const h1Check = result.checks?.find((c) => c.id === "h1");
   if (h1Check && (h1Check.status === "fail" || h1Check.status === "warn")) {
-    keyTakeaways.push("Heading hierarchy needs adjustment: ensure exactly one clear H1 tag is present on the page.");
+    keyTakeaways.push(`Heading hierarchy needs adjustment: ensure exactly one clear H1 tag is present (Example on ${websiteUrl}: ${h1Check.value || h1Check.detail || "missing or multiple <h1> tags"}).`);
+  }
+
+  // Expand with additional failed/warned checks so 7-10 descriptive issues with examples are reported
+  if (Array.isArray(result.checks)) {
+    const coveredKeywords = ["ttfb", "schema", "title", "description", "alt", "h1"];
+    for (const chk of result.checks) {
+      if (keyTakeaways.length >= 10) break;
+      if (chk.status !== "fail" && chk.status !== "warn") continue;
+      const labelStr = chk.label || chk.id;
+      const lower = `${chk.id} ${labelStr}`.toLowerCase();
+      if (coveredKeywords.some((kw) => lower.includes(kw))) continue;
+      const ex = chk.value ? `Measured "${chk.value}"` : (chk.detail || "Flagged during HTML inspection");
+      keyTakeaways.push(`${labelStr}: ${chk.detail || "Needs attention."} (Example on ${websiteUrl}: ${ex}).`);
+    }
   }
 
   // Fallback if clean site
   if (keyTakeaways.length < 2) {
-    keyTakeaways.push(`Overall Technical SEO Health score is ${Math.round(result.score || 0)}/100.`);
+    keyTakeaways.push(`Overall Technical SEO Health score is ${Math.round(result.score || 0)}/100 on ${websiteUrl}.`);
     keyTakeaways.push("Essential indexing, SSL, and mobile responsive checks verified successfully.");
   }
+
+  const normalizedScore = Math.max(0, Math.min(100, Math.round(result.score || 0)));
+  const executiveSummary = `Executive Summary: We audited ${websiteUrl} and recorded an overall Technical Health Score of ${normalizedScore}/100 (Performance: ${performanceScore}/100, SEO: ${seoScore}/100, TTFB: ${ttfbMs}ms). The audit identified ${keyTakeaways.length} key technical findings with concrete examples and actionable fixes to improve search visibility, crawl efficiency, and visitor conversions.`;
 
   return {
     status: "completed",
@@ -251,7 +271,8 @@ export function formatAuditContract(options: {
     cached,
     auditId,
     websiteUrl,
-    score: Math.max(0, Math.min(100, Math.round(result.score || 0))),
+    score: normalizedScore,
+    executiveSummary,
     metrics: {
       ttfbMs,
       performanceScore,
@@ -260,7 +281,7 @@ export function formatAuditContract(options: {
       missingAltCount,
       titleStatus,
     },
-    keyTakeaways: Array.from(new Set(keyTakeaways)).slice(0, 5),
+    keyTakeaways: Array.from(new Set(keyTakeaways)).slice(0, 10),
     auditedAt: auditedAt || new Date().toISOString(),
   };
 }

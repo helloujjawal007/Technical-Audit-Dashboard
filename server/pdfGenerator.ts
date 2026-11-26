@@ -252,16 +252,22 @@ export async function generateAuditPdfOnDisk(options: GeneratePdfOptions): Promi
   };
 
   const drawIssueCard = (issue: ClientAuditIssue, indexLabel: string) => {
-    const descLines = wrapText(issue.description, 88).slice(0, 3);
+    const descLines = wrapText(issue.description, 88).slice(0, 4);
+    const concreteExText = issue.concreteExample
+      ? issue.concreteExample
+      : issue.exampleAffectedUrls.length > 0
+        ? `Example observed on: ${issue.exampleAffectedUrls.slice(0, 2).join(", ")}`
+        : "";
+    const concreteExLines = concreteExText ? wrapText(concreteExText, 88).slice(0, 4) : [];
     const exText =
       issue.exampleAffectedUrls.length > 0
-        ? `Affected URLs: ${issue.affectedUrlsCount}  |  Examples: ${issue.exampleAffectedUrls.slice(0, 2).join(", ")}`
+        ? `Affected URLs (${issue.affectedUrlsCount}): ${issue.exampleAffectedUrls.slice(0, 3).join(", ")}`
         : `Affected URLs: ${issue.affectedUrlsCount}`;
     const exLines = wrapText(exText, 88).slice(0, 2);
     const impactLines = wrapText(`SEO Impact: ${issue.seoImpact}`, 88).slice(0, 3);
     const fixLines = wrapText(`Recommended Solution: ${issue.recommendedSolution}`, 88).slice(0, 3);
 
-    const cardHeight = 36 + (descLines.length + exLines.length + impactLines.length + fixLines.length) * 10.5;
+    const cardHeight = 40 + (descLines.length + concreteExLines.length + exLines.length + impactLines.length + fixLines.length) * 10.5;
     ensureSpace(cardHeight + 10);
 
     const boxTop = cursorY;
@@ -297,8 +303,12 @@ export async function generateAuditPdfOnDisk(options: GeneratePdfOptions): Promi
       drawText(l, { x: MARGIN_X + 10, y: lineY, size: 8, font, color: darkNavy });
       lineY -= 10.5;
     }
+    for (const l of concreteExLines) {
+      drawText(l, { x: MARGIN_X + 10, y: lineY, size: 7.8, font: boldFont, color: tealPrimary });
+      lineY -= 10.5;
+    }
     for (const l of exLines) {
-      drawText(l, { x: MARGIN_X + 10, y: lineY, size: 7.5, font: boldFont, color: tealPrimary });
+      drawText(l, { x: MARGIN_X + 10, y: lineY, size: 7.4, font, color: slateText });
       lineY -= 10.5;
     }
     for (const l of impactLines) {
@@ -306,7 +316,7 @@ export async function generateAuditPdfOnDisk(options: GeneratePdfOptions): Promi
       lineY -= 10.5;
     }
     for (const l of fixLines) {
-      drawText(l, { x: MARGIN_X + 10, y: lineY, size: 7.8, font, color: emeraldGreen });
+      drawText(l, { x: MARGIN_X + 10, y: lineY, size: 7.8, font: boldFont, color: emeraldGreen });
       lineY -= 10.5;
     }
 

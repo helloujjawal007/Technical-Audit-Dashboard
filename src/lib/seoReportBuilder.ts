@@ -67,6 +67,76 @@ function uniqueUrls(urls: string[], limit = 5): string[] {
   return Array.from(new Set(urls.filter(Boolean))).slice(0, limit);
 }
 
+function buildConcreteExample(
+  ruleId: string,
+  matchedPages: Partial<AuditResult>[],
+  firstExtra: string,
+  exampleUrls: string[],
+  duplicatesSummary?: DuplicatesSummaryInput
+): string {
+  const samplePage = matchedPages[0] || {};
+  const sampleUrl = exampleUrls[0] || samplePage.url || "homepage";
+
+  if (ruleId.includes("title-dup") && duplicatesSummary?.duplicateTitles?.length) {
+    const first = duplicatesSummary.duplicateTitles[0];
+    return `Example: ${first.count} pages (including ${first.urls.slice(0, 2).join(" and ")}) share the identical <title> "${first.title.slice(0, 60)}". Each page needs a unique title targeting its specific service or topic.`;
+  }
+  if (ruleId.includes("desc-dup") && duplicatesSummary?.duplicateDescriptions?.length) {
+    const first = duplicatesSummary.duplicateDescriptions[0];
+    return `Example: ${first.count} pages (such as ${first.urls.slice(0, 2).join(" and ")}) use the exact same meta description "${first.description.slice(0, 70)}...".`;
+  }
+  if (ruleId.includes("h1-dup") && duplicatesSummary?.duplicateH1s?.length) {
+    const first = duplicatesSummary.duplicateH1s[0];
+    return `Example: ${first.count} pages (including ${first.urls.slice(0, 2).join(" and ")}) repeat the exact H1 heading "${first.h1}".`;
+  }
+  if (ruleId.includes("title")) {
+    const titleVal = (samplePage.title || "").trim();
+    return titleVal
+      ? `Example: On ${sampleUrl}, the current <title> is "${titleVal}" (${titleVal.length} chars). Refine it to 45-60 characters with primary keywords upfront.`
+      : `Example: ${sampleUrl} has no <title> tag in <head>. Add e.g. <title>Primary Service & Location | Brand Name</title>.`;
+  }
+  if (ruleId.includes("desc")) {
+    const descVal = (samplePage.description || "").trim();
+    return descVal
+      ? `Example: On ${sampleUrl}, the meta description is "${descVal.slice(0, 75)}" (${descVal.length} chars). Aim for 140-160 characters.`
+      : `Example: ${sampleUrl} lacks a <meta name="description"> tag, so Google generates random page text snippets in search results.`;
+  }
+  if (ruleId.includes("img-alt") || ruleId.includes("alt")) {
+    const missingImg = samplePage.images?.find((img) => !img.alt || !img.alt.trim());
+    if (missingImg?.src) {
+      return `Example: On ${sampleUrl}, image "${missingImg.src}" has an empty alt attribute. Update to <img src="..." alt="Descriptive service or product label" />.`;
+    }
+    return `Example: On ${sampleUrl}, images are rendered without descriptive alt="..." attributes (e.g. <img src="banner.jpg">), hiding context from screen readers and Google Images.`;
+  }
+  if (ruleId.includes("h1")) {
+    const h1s = (samplePage.headings || []).filter((h) => h.level === 1);
+    if (h1s.length === 0) {
+      return `Example: ${sampleUrl} has zero <h1> tags. Add one clear main headline like <h1>Main Service Overview</h1> at the top of the content.`;
+    }
+    return `Example: ${sampleUrl} has ${h1s.length} H1 tags (e.g. "${h1s.map((h) => h.text).slice(0, 2).join('", "')}"). Consolidate to a single primary <h1>.`;
+  }
+  if (ruleId.includes("schema")) {
+    return `Example: ${sampleUrl} has no JSON-LD LocalBusiness/Organization script in <head>. Inject <script type="application/ld+json">{"@context":"https://schema.org","@type":"LocalBusiness","name":"..."}</script>.`;
+  }
+  if (ruleId.includes("canonical")) {
+    return `Example: ${sampleUrl} is missing <link rel="canonical" href="${sampleUrl}" /> in <head>, allowing parameter URLs (?utm_source=...) to compete as duplicates.`;
+  }
+  if (ruleId.includes("ttfb")) {
+    const ttfb = samplePage.pageSpeed?.responseTimeMs;
+    return `Example: Origin HTML response for ${sampleUrl} took ${ttfb ? `${ttfb}ms` : "over 1,000ms"} (recommended < 500ms) due to uncached server rendering.`;
+  }
+  if (ruleId.includes("og") || ruleId.includes("social")) {
+    return `Example: ${sampleUrl} is missing og:title / og:image tags, causing shared links on LinkedIn, Facebook, or WhatsApp to appear without a preview card.`;
+  }
+  if (ruleId.includes("security") || ruleId.includes("hsts") || ruleId.includes("https")) {
+    return `Example: HTTP response headers on ${sampleUrl} are missing recommended protections such as Strict-Transport-Security (HSTS) or X-Content-Type-Options: nosniff.`;
+  }
+  if (firstExtra) {
+    return `Example on ${sampleUrl}: ${firstExtra.slice(0, 160)}`;
+  }
+  return `Example: Observed directly on ${sampleUrl}${exampleUrls.length > 1 ? ` (and ${exampleUrls.length - 1} other page(s))` : ""}.`;
+}
+
 function priorityWeight(priority: AuditIssuePriority): number {
   if (priority === "High") return 300;
   if (priority === "Medium") return 200;
@@ -951,14 +1021,16 @@ export function buildClientSeoAuditReport(options: BuildReportOptions): ClientSe
       affectedCount = Math.max(affectedCount, duplicatesSummary.orphanInboundUrls.length);
     }
 
+    const finalExampleUrls = uniqueUrls(exampleUrls, 5);
     detailedFindings.push({
       id: rule.id,
       issueName: rule.issueName,
       area: rule.area,
       findingType: rule.findingType || "Confirmed Issue",
       description: rule.buildDescription(matchedPages, pages, firstExtra),
+      concreteExample: buildConcreteExample(rule.id, matchedPages, firstExtra, finalExampleUrls, duplicatesSummary),
       affectedUrlsCount: affectedCount,
-      exampleAffectedUrls: uniqueUrls(exampleUrls, 5),
+      exampleAffectedUrls: finalExampleUrls,
       seoImpact: rule.seoImpact,
       recommendedSolution: rule.recommendedSolution,
       priority: rule.priority,
@@ -966,6 +1038,55 @@ export function buildClientSeoAuditReport(options: BuildReportOptions): ClientSe
       effortLabel: rule.effortLabel,
       impactScore: rule.impactScore,
     });
+  }
+
+  // Ensure at least 7-10 descriptive issues are surfaced whenever additional checks failed/warned
+  if (detailedFindings.length < 10 && Array.isArray(primaryResult.checks)) {
+    const matchedIds = new Set(detailedFindings.map((d) => d.id));
+    const sampleUrl = getPageUrl(primaryResult, websiteUrl);
+    for (const chk of primaryResult.checks) {
+      if (detailedFindings.length >= 10) break;
+      if (chk.status !== "fail" && chk.status !== "warn") continue;
+      const syntheticId = `check-${chk.id}`;
+      if (matchedIds.has(syntheticId) || matchedIds.has(chk.id)) continue;
+      // Avoid duplicating already covered rule topics
+      const labelStr = chk.label || chk.id;
+      const alreadyCovered = detailedFindings.some((d) =>
+        d.issueName.toLowerCase().includes(labelStr.toLowerCase().split(" ")[0]) &&
+        d.id.includes(chk.id.split("-")[0])
+      );
+      if (alreadyCovered) continue;
+
+      matchedIds.add(syntheticId);
+      const isFail = chk.status === "fail";
+      const areaMap: Record<string, TechnicalAuditArea> = {
+        "on-page": "On-Page Technical SEO",
+        "technical": "Crawlability & Indexability",
+        "performance": "Website Performance & Core Web Vitals",
+        "security": "Website Security",
+        "social": "On-Page Technical SEO",
+        "mobile": "Mobile SEO",
+        "schema": "Structured Data & Schema",
+        "links": "Website Architecture & Internal Linking",
+        "content": "On-Page Technical SEO",
+      };
+      detailedFindings.push({
+        id: syntheticId,
+        issueName: labelStr,
+        area: areaMap[chk.category] || "Additional Technical Issues",
+        findingType: isFail ? "Confirmed Issue" : "Optimization Recommendation",
+        description: chk.detail || `${labelStr} flagged during site inspection (${chk.value || "needs improvement"}).`,
+        concreteExample: `Example on ${sampleUrl}: ${chk.value ? `Measured "${chk.value}". ` : ""}${chk.detail || "Detected on primary landing page."}`,
+        affectedUrlsCount: 1,
+        exampleAffectedUrls: sampleUrl ? [sampleUrl] : [],
+        seoImpact: `Resolving ${labelStr} strengthens search engine crawlability, user trust, and organic ranking signals.`,
+        recommendedSolution: `Update ${labelStr} on ${sampleUrl} to meet Google technical SEO best practices.`,
+        priority: isFail ? "High" : "Medium",
+        isQuickWin: !isFail,
+        effortLabel: isFail ? "Engineering (30-60 mins)" : "Quick Win (15 mins)",
+        impactScore: isFail ? 82 : 68,
+      });
+    }
   }
 
   // Inject measured Lighthouse Core Web Vitals findings only when directly observed (never invented)

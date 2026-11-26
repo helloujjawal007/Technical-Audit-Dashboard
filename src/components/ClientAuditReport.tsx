@@ -106,7 +106,15 @@ function IssueCard({ issue, index }: { issue: ClientAuditIssue; index: number })
       </div>
 
       {/* Description */}
-      <p className="text-xs text-slate-700 leading-relaxed mb-3">{issue.description}</p>
+      <p className="text-xs text-slate-700 leading-relaxed mb-2">{issue.description}</p>
+
+      {/* Concrete Example */}
+      {issue.concreteExample && (
+        <div className="mb-3 rounded-lg bg-teal-50/60 border border-teal-200/70 px-3 py-2 text-xs text-teal-900">
+          <span className="font-semibold text-teal-800">Observed Example: </span>
+          {issue.concreteExample.replace(/^Example(?:\s+on\s+[^:]+)?:\s*/i, "")}
+        </div>
+      )}
 
       {/* Impact + Solution grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">

@@ -395,6 +395,7 @@ export interface OdTakeawayItem {
   sampleSize: number;
   source: "measured" | "estimated";
   detail: string;
+  example?: string;
   recommendation: string;
 }
 
@@ -417,6 +418,7 @@ export interface ClientAuditIssue {
   area: TechnicalAuditArea;
   findingType: "Confirmed Issue" | "Optimization Recommendation";
   description: string;
+  concreteExample?: string;
   affectedUrlsCount: number;
   exampleAffectedUrls: string[];
   seoImpact: string;
@@ -482,6 +484,7 @@ export interface ClientSeoAuditReport {
 export interface OdTakeaways {
   overallScore: number;
   grade: "A+" | "A" | "B" | "C" | "D" | "F";
+  executiveSummary?: string;
   summaryText: string;
   topIssues: OdTakeawayItem[];
   stagesFinished: string[];

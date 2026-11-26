@@ -3387,6 +3387,11 @@ export function generateOdTakeaways(options: {
 
   const candidates: (OdTakeawayItem & { weight: number })[] = [];
 
+  // Helper to attach concrete example into both `example` and `detail`
+  const pushCandidate = (item: OdTakeawayItem & { weight: number }) => {
+    candidates.push(item);
+  };
+
   // 1. LCP (Item 6: Word measured results as 'Lighthouse test')
   if (typeof measuredLcpSec === "number" && measuredLcpSec > 2.5) {
     candidates.push({
@@ -3622,22 +3627,61 @@ export function generateOdTakeaways(options: {
     });
   }
 
-  // Sort by weight
+  // Additional check coverage so at least 7-10 descriptive issues with examples are surfaced when present
+  const existingIds = new Set(candidates.map((c) => c.id));
+  for (const chk of primaryResult.checks || []) {
+    if (candidates.length >= 12) break;
+    if (chk.status !== "fail" && chk.status !== "warn") continue;
+    if (existingIds.has(chk.id) || existingIds.has(`check-${chk.id}`)) continue;
+    // Skip topics already covered above
+    const labelStr = chk.label || chk.id;
+    const lowerName = labelStr.toLowerCase();
+    if (
+      (lowerName.includes("title") && (existingIds.has("missing-title-tag") || existingIds.has("duplicate-titles"))) ||
+      (lowerName.includes("description") && (existingIds.has("missing-meta-description") || existingIds.has("duplicate-descriptions"))) ||
+      (lowerName.includes("schema") && existingIds.has("missing-schema-graph")) ||
+      (lowerName.includes("canonical") && existingIds.has("missing-canonical")) ||
+      (lowerName.includes("h1") && (existingIds.has("h1-hierarchy-issues") || existingIds.has("duplicate-h1")))
+    ) {
+      continue;
+    }
+    existingIds.add(`check-${chk.id}`);
+    const exText = `Example on ${websiteUrl}: ${chk.value ? `Observed "${chk.value}". ` : ""}${chk.detail || "Flagged during live page inspection."}`;
+    pushCandidate({
+      id: `check-${chk.id}`,
+      weight: chk.status === "fail" ? 76 : 64,
+      severity: chk.status === "fail" ? "high" : "medium",
+      finding: labelStr,
+      metric: chk.value || (chk.status === "fail" ? "Failed check" : "Needs improvement"),
+      sampleSize: pagesAudited,
+      source: "measured",
+      detail: `${chk.detail || `${labelStr} needs attention.`} ${exText}`,
+      example: exText,
+      recommendation: `Resolve ${labelStr} on ${websiteUrl} according to technical SEO best practices.`,
+    });
+  }
+
+  // Sort by weight and include 7-10+ descriptive issues (up to 10)
   candidates.sort((a, b) => b.weight - a.weight);
-  const topIssues: OdTakeawayItem[] = candidates.slice(0, 5).map(({ id, finding, severity, metric, sampleSize, source, detail, recommendation }) => ({
-    id,
-    finding,
-    severity,
-    metric,
-    sampleSize,
-    source,
-    detail,
-    recommendation,
-  }));
+  const topIssues: OdTakeawayItem[] = candidates.slice(0, 10).map(({ id, finding, severity, metric, sampleSize, source, detail, example, recommendation }) => {
+    const resolvedExample = example || `Example observed on ${websiteUrl}: ${metric}.`;
+    const enrichedDetail = detail.includes("Example") ? detail : `${detail} (${resolvedExample})`;
+    return {
+      id,
+      finding,
+      severity,
+      metric,
+      sampleSize,
+      source,
+      detail: enrichedDetail,
+      example: resolvedExample,
+      recommendation,
+    };
+  });
 
   // Dynamic Scoring Contract (Item 4: Score must directly depend on measured check severity deductions, never hardcoded 98)
   let deductions = 0;
-  for (const issue of topIssues) {
+  for (const issue of topIssues.slice(0, 5)) {
     if (issue.severity === "critical") deductions += 15;
     else if (issue.severity === "high") deductions += 10;
     else deductions += 5;
@@ -3686,6 +3730,7 @@ export function generateOdTakeaways(options: {
   return {
     overallScore,
     grade,
+    executiveSummary: summaryText,
     summaryText,
     topIssues,
     stagesFinished,
