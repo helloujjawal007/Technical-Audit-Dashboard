@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, lazy, Suspense } from "react";
-import { AlertCircle, Loader2, History, Ghost, BarChart3, ArrowLeft, CheckCircle2 } from "lucide-react";
+import { AlertCircle, Loader2, History, Ghost, BarChart3, ArrowLeft, CheckCircle2, FileCode2 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import { isSuperAdminUser } from "@/lib/admin";
 import { invokeEdgeFunction } from "@/lib/api";
 import { AuditForm } from "@/components/AuditForm";
+import { SitemapExtractor } from "@/components/SitemapExtractor";
 import { HistoryList } from "@/components/HistoryList";
 import { ResultsView } from "@/components/ResultsView";
 import { CrawlResultsView } from "@/components/CrawlResultsView";
@@ -114,6 +115,10 @@ function App() {
   const [stealthActiveCount, setStealthActiveCount] = useState(0);
   const [odActiveCount, setOdActiveCount] = useState(0);
   const [crawlTotalDiscovered, setCrawlTotalDiscovered] = useState<number | null>(null);
+
+  // Dashboard tool tab & sitemap integration
+  const [dashboardToolTab, setDashboardToolTab] = useState<"audit" | "sitemap">("audit");
+  const [pendingBatchUrls, setPendingBatchUrls] = useState<string>("");
 
   // When user signs in via Magic Link, automatically prompt them to set their account password
   useEffect(() => {
@@ -965,47 +970,94 @@ function App() {
             <section className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-6">
               {/* Audit form card */}
               <div className="bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-7 shadow-xs">
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-base font-extrabold text-slate-800 tracking-tight">
-                    Launch Website Audit
-                  </h2>
+                <div className="flex items-center justify-between mb-5 flex-wrap gap-3">
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <h2 className="text-base font-extrabold text-slate-800 tracking-tight">
+                      Launch Website Audit
+                    </h2>
+                    {/* Tool switcher tab */}
+                    <div className="flex p-0.5 bg-slate-100 rounded-xl border border-slate-200 text-xs font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setDashboardToolTab("audit")}
+                        className={`px-3 py-1.5 rounded-lg transition ${
+                          dashboardToolTab === "audit"
+                            ? "bg-white text-slate-800 shadow-xs font-bold"
+                            : "text-slate-500 hover:text-slate-800"
+                        }`}
+                      >
+                        Audit Studio
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDashboardToolTab("sitemap")}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition ${
+                          dashboardToolTab === "sitemap"
+                            ? "bg-white text-teal-700 shadow-xs font-bold"
+                            : "text-slate-500 hover:text-teal-700"
+                        }`}
+                      >
+                        <FileCode2 className="w-3.5 h-3.5 text-teal-600" />
+                        <span>Sitemap Extractor</span>
+                      </button>
+                    </div>
+                  </div>
+
                   <span className="text-xs font-semibold text-teal-700 bg-teal-50 px-2.5 py-1 rounded-full border border-teal-200/50">
                     Engine Ready
                   </span>
                 </div>
 
-                <AuditForm
-                  onAudit={handleAudit}
-                  loading={loading}
-                  paused={paused}
-                  onPauseToggle={() => {
-                    if (paused) {
-                      setPaused(false);
-                      pauseRef.current = false;
-                    } else {
-                      setPaused(true);
-                      pauseRef.current = true;
-                    }
-                  }}
-                  onScopeChange={(scope) => {
-                    if (scope === "single" || scope === "crawl" || scope === "multiple") {
-                      setHistoryTab(scope);
-                    }
-                  }}
-                />
+                {dashboardToolTab === "sitemap" ? (
+                  <SitemapExtractor
+                    isInline={true}
+                    onSendToBatchAudit={(urls) => {
+                      setPendingBatchUrls(urls.join("\n"));
+                      setDashboardToolTab("audit");
+                      setHistoryTab("multiple");
+                    }}
+                    onAuditSinglePage={(url) => {
+                      handleAudit(url, "single", "standard");
+                    }}
+                  />
+                ) : (
+                  <>
+                    <AuditForm
+                      onAudit={handleAudit}
+                      loading={loading}
+                      paused={paused}
+                      onPauseToggle={() => {
+                        if (paused) {
+                          setPaused(false);
+                          pauseRef.current = false;
+                        } else {
+                          setPaused(true);
+                          pauseRef.current = true;
+                        }
+                      }}
+                      onScopeChange={(scope) => {
+                        if (scope === "single" || scope === "crawl" || scope === "multiple") {
+                          setHistoryTab(scope);
+                        }
+                      }}
+                      initialBatchUrls={pendingBatchUrls}
+                      onOpenSitemapExtractor={() => setDashboardToolTab("sitemap")}
+                    />
 
-                {creditError && (
-                  <div className="mt-4 flex items-start gap-2.5 p-3.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-xs font-medium animate-fade-in">
-                    <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5 text-amber-600" />
-                    <span>{creditError}</span>
-                  </div>
-                )}
+                    {creditError && (
+                      <div className="mt-4 flex items-start gap-2.5 p-3.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-xs font-medium animate-fade-in">
+                        <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5 text-amber-600" />
+                        <span>{creditError}</span>
+                      </div>
+                    )}
 
-                {error && view === "single" && (
-                  <div className="mt-4 flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50 text-rose-800 border border-rose-200 text-xs font-medium animate-fade-in">
-                    <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5 text-rose-600" />
-                    <span>{error}</span>
-                  </div>
+                    {error && view === "single" && (
+                      <div className="mt-4 flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50 text-rose-800 border border-rose-200 text-xs font-medium animate-fade-in">
+                        <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5 text-rose-600" />
+                        <span>{error}</span>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 

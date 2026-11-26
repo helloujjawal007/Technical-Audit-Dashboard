@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Search,
   Loader2,
@@ -17,6 +17,7 @@ import {
   Play,
   Pause,
   AlertCircle,
+  FileCode2,
 } from "lucide-react";
 import type { AuditMode, SiteType, AuditDepth, CustomExtractionFields } from "@/types";
 import { DEFAULT_EXTRACTION_FIELDS, EXTRACTION_FIELD_LABELS } from "@/types";
@@ -33,6 +34,8 @@ interface AuditFormProps {
   onPauseToggle: () => void;
   initialMode?: AuditMode;
   onScopeChange?: (mode: AuditMode) => void;
+  initialBatchUrls?: string;
+  onOpenSitemapExtractor?: () => void;
 }
 
 const DEPTH_OPTIONS: {
@@ -65,14 +68,31 @@ const DEPTH_OPTIONS: {
   },
 ];
 
-export function AuditForm({ onAudit, loading, paused, onPauseToggle, initialMode = "single", onScopeChange }: AuditFormProps) {
+export function AuditForm({
+  onAudit,
+  loading,
+  paused,
+  onPauseToggle,
+  initialMode = "single",
+  onScopeChange,
+  initialBatchUrls,
+  onOpenSitemapExtractor,
+}: AuditFormProps) {
   const [siteType, setSiteType] = useState<SiteType>("live");
   const [url, setUrl] = useState("");
-  const [multiUrls, setMultiUrls] = useState("");
-  const [mode, setMode] = useState<AuditMode>(initialMode);
+  const [multiUrls, setMultiUrls] = useState(initialBatchUrls || "");
+  const [mode, setMode] = useState<AuditMode>(initialBatchUrls ? "multiple" : initialMode);
   const [depth, setDepth] = useState<AuditDepth>("standard");
   const [extractionFields, setExtractionFields] = useState<CustomExtractionFields>(DEFAULT_EXTRACTION_FIELDS);
   const [inputError, setInputError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialBatchUrls) {
+      setMultiUrls(initialBatchUrls);
+      setMode("multiple");
+      onScopeChange?.("multiple");
+    }
+  }, [initialBatchUrls, onScopeChange]);
 
   const isStaging = siteType === "staging";
   const effectiveMode: AuditMode = isStaging ? "staging" : mode;
@@ -388,15 +408,28 @@ export function AuditForm({ onAudit, loading, paused, onPauseToggle, initialMode
 
       {/* 4. Target URL / Batch URLs Input */}
       <div>
-        <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block mb-2">
-          {needsTextarea
-            ? isStaging
-              ? "Staging URLs (One per line)"
-              : "Batch URLs (One per line or comma-separated)"
-            : effectiveMode === "single"
-            ? "Target Page URL (Single Page Audit)"
-            : "Target Website Domain (Full Site Crawl)"}
-        </label>
+        <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+          <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
+            {needsTextarea
+              ? isStaging
+                ? "Staging URLs (One per line)"
+                : "Batch URLs (One per line or comma-separated)"
+              : effectiveMode === "single"
+              ? "Target Page URL (Single Page Audit)"
+              : "Target Website Domain (Full Site Crawl)"}
+          </label>
+
+          {onOpenSitemapExtractor && (
+            <button
+              type="button"
+              onClick={onOpenSitemapExtractor}
+              className="inline-flex items-center gap-1.5 text-xs text-teal-600 hover:text-teal-700 font-bold transition cursor-pointer"
+            >
+              <FileCode2 className="w-3.5 h-3.5" />
+              <span>Extract URLs from Sitemap</span>
+            </button>
+          )}
+        </div>
 
         {needsTextarea ? (
           <textarea

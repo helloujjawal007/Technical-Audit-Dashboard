@@ -21,10 +21,12 @@ import {
   ChevronRight,
   TrendingUp,
   Send,
+  FileCode2,
 } from "lucide-react";
 import type { AuditRow, AuditResult, SiteDashboard, SiteTypeCategory, CheckCategory } from "@/types";
 import { CATEGORY_META } from "@/types";
 import { SendToOutreachModal } from "@/components/SendToOutreachModal";
+import { SitemapExtractor } from "@/components/SitemapExtractor";
 
 interface SiteDashboardViewProps {
   audits: AuditRow[];
@@ -93,6 +95,7 @@ export function SiteDashboardView({
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingSite, setEditingSite] = useState<SiteDashboard | null>(null);
   const [showOutreachModal, setShowOutreachModal] = useState(false);
+  const [showSitemapModal, setShowSitemapModal] = useState(false);
 
   // Form states for create / edit
   const [formName, setFormName] = useState("");
@@ -491,6 +494,16 @@ export function SiteDashboardView({
                 >
                   <FileSearch className="w-3.5 h-3.5" />
                   <span>Crawl Sitemap</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowSitemapModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-teal-50 hover:bg-teal-100/80 text-teal-800 font-bold text-xs shadow-xs border border-teal-200 transition cursor-pointer active:scale-95"
+                  title="Extract, search, and export all URLs from this site's sitemap"
+                >
+                  <FileCode2 className="w-3.5 h-3.5 text-teal-600" />
+                  <span>Extract Sitemap</span>
                 </button>
 
                 {/* Send to Outreach Dashboard */}
@@ -1224,6 +1237,27 @@ export function SiteDashboardView({
           targetUrl={activeSite.url}
           defaultBusinessName={activeSite.name}
         />
+      )}
+
+      {/* Sitemap Extractor Modal */}
+      {showSitemapModal && activeSite && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
+          <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 shadow-2xl border border-slate-200">
+            <SitemapExtractor
+              isInline={false}
+              initialUrl={activeSite.url}
+              onClose={() => setShowSitemapModal(false)}
+              onAuditSinglePage={(url) => {
+                setShowSitemapModal(false);
+                onRunAudit(url, "single", "standard");
+              }}
+              onSendToBatchAudit={() => {
+                setShowSitemapModal(false);
+                onOpenAuditStudio();
+              }}
+            />
+          </div>
+        </div>
       )}
     </div>
   );

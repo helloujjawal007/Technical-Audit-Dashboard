@@ -4,6 +4,18 @@
  */
 
 import { supabaseUrl, supabaseAnonKey } from "@/lib/supabase";
+import type { SitemapExtractionResult } from "@/types";
+
+export async function extractSitemapApi(params: {
+  sitemapUrl?: string;
+  xml?: string;
+  maxUrls?: number;
+}): Promise<SitemapExtractionResult> {
+  return await invokeEdgeFunction<SitemapExtractionResult>("extract-sitemap", {
+    method: "POST",
+    body: params,
+  });
+}
 
 interface InvokeOptions {
   method?: "GET" | "POST" | "PUT" | "DELETE";

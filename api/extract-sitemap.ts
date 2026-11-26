@@ -1,0 +1,81 @@
+/**
+ * API Route: /api/extract-sitemap
+ *
+ * Extracts and parses all page URLs from an entered sitemap URL, domain, or raw XML.
+ * Supports sitemap indexes (recursive child sitemaps), SSRF protection,
+ * and extracts metadata (<loc>, <lastmod>, <changefreq>, <priority>).
+ */
+
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { extractSitemapUrls } from "../server/sitemapExtractor";
+
+export const maxDuration = 60;
+
+function parseJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve) => {
+    let data = "";
+    req.on("data", (chunk) => {
+      data += chunk;
+    });
+    req.on("end", () => {
+      try {
+        resolve(data ? JSON.parse(data) : {});
+      } catch {
+        resolve({});
+      }
+    });
+    req.on("error", () => resolve({}));
+  });
+}
+
+export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "authorization, x-client-info, apikey, content-type");
+
+  if (req.method === "OPTIONS") {
+    res.statusCode = 200;
+    return res.end();
+  }
+
+  if (req.method !== "POST" && req.method !== "GET") {
+    res.statusCode = 405;
+    res.setHeader("Content-Type", "application/json");
+    return res.end(JSON.stringify({ success: false, error: "Method Not Allowed. Use POST." }));
+  }
+
+  try {
+    let sitemapUrl: string | undefined;
+    let xml: string | undefined;
+    let maxUrls: number | undefined;
+
+    if (req.method === "POST") {
+      const body = await parseJsonBody(req);
+      sitemapUrl = (body.sitemapUrl || body.url) as string | undefined;
+      xml = (body.xml || body.sitemapXml) as string | undefined;
+      if (typeof body.maxUrls === "number") maxUrls = body.maxUrls;
+    } else {
+      const reqUrl = new URL(req.url || "/", "http://localhost");
+      sitemapUrl = reqUrl.searchParams.get("sitemapUrl") || reqUrl.searchParams.get("url") || undefined;
+      const m = reqUrl.searchParams.get("maxUrls");
+      if (m) maxUrls = parseInt(m, 10);
+    }
+
+    if (!sitemapUrl && !xml) {
+      res.statusCode = 400;
+      res.setHeader("Content-Type", "application/json");
+      return res.end(JSON.stringify({ success: false, error: "Missing required parameter: sitemapUrl or xml is required." }));
+    }
+
+    const result = await extractSitemapUrls({ sitemapUrl, xml, maxUrls });
+
+    res.statusCode = result.success ? 200 : 422;
+    res.setHeader("Content-Type", "application/json");
+    return res.end(JSON.stringify(result));
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Internal server error occurred while extracting sitemap.";
+    res.statusCode = 500;
+    res.setHeader("Content-Type", "application/json");
+    return res.end(JSON.stringify({ success: false, error: message }));
+  }
+}

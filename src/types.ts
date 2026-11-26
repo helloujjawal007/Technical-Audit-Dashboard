@@ -214,6 +214,27 @@ export const AUDIT_TYPE_META: Record<string, { label: string; icon: string; colo
 
 export type AuditMode = "single" | "multiple" | "crawl" | "staging" | "custom";
 
+export interface SitemapUrlEntry {
+  loc: string;
+  lastmod?: string | null;
+  changefreq?: string | null;
+  priority?: string | null;
+  sitemapSource?: string | null;
+}
+
+export interface SitemapExtractionResult {
+  success: boolean;
+  sitemapUrl: string;
+  totalUrls: number;
+  urls: SitemapUrlEntry[];
+  urlStrings: string[];
+  sitemapsChecked: string[];
+  isIndex: boolean;
+  error?: string | null;
+  warnings?: string[];
+  durationMs?: number;
+}
+
 export interface CustomExtractionFields {
   metaTitle: boolean;
   metaDescription: boolean;

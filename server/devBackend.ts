@@ -7,6 +7,7 @@ import { handleSeoAudit } from "./auditRunner";
 import { generateAuditPdfOnDisk } from "./pdfGenerator";
 import { enqueueOdJob, getAllOdJobs, getOdQueueStatus, retryJobCallback } from "./odQueue";
 import { executeDirectOdAudit } from "./directOdAudit";
+import { extractSitemapUrls } from "./sitemapExtractor";
 import { validateWebsiteUrl, validateCallbackUrl } from "./ssrfValidator";
 import type { AuditResult, OdAuditRequest } from "../src/types";
 
@@ -229,7 +230,7 @@ export function devBackendPlugin(): Plugin {
       server.middlewares.use(async (req, res, next) => {
         const url = req.url?.split("?")[0] || "";
 
-        if (!url.startsWith("/functions/v1/") && !url.startsWith("/api/od/")) {
+        if (!url.startsWith("/functions/v1/") && !url.startsWith("/api/od/") && !url.startsWith("/api/extract-sitemap")) {
           return next();
         }
 
@@ -514,6 +515,35 @@ export function devBackendPlugin(): Plugin {
             }
             const result = await handleSeoAudit(body);
             return sendJson(res, 200, result);
+          }
+
+          // 2b. Extract Page URLs from Sitemap (URL or raw XML)
+          if (endpoint === "extract-sitemap" || endpoint === "api/extract-sitemap" || url.startsWith("/api/extract-sitemap")) {
+            let sitemapUrl: string | undefined;
+            let xml: string | undefined;
+            let maxUrls: number | undefined;
+
+            if (req.method === "POST") {
+              const { data: body, error: parseError } = await parseJsonBody(req);
+              if (parseError) {
+                return sendJson(res, 400, { success: false, error: parseError });
+              }
+              sitemapUrl = (body.sitemapUrl || body.url) as string | undefined;
+              xml = (body.xml || body.sitemapXml) as string | undefined;
+              if (typeof body.maxUrls === "number") maxUrls = body.maxUrls;
+            } else {
+              const reqUrl = new URL(req.url || "/", "http://localhost");
+              sitemapUrl = reqUrl.searchParams.get("sitemapUrl") || reqUrl.searchParams.get("url") || undefined;
+              const m = reqUrl.searchParams.get("maxUrls");
+              if (m) maxUrls = parseInt(m, 10);
+            }
+
+            if (!sitemapUrl && !xml) {
+              return sendJson(res, 400, { success: false, error: "Missing required parameter: sitemapUrl or xml is required." });
+            }
+
+            const result = await extractSitemapUrls({ sitemapUrl, xml, maxUrls });
+            return sendJson(res, result.success ? 200 : 422, result);
           }
 
           // 3. Generate & Download Audit PDF on Disk
