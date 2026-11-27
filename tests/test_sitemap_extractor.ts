@@ -10,7 +10,7 @@ import {
   parseTextSitemap,
   extractSitemapUrls,
   DEFAULT_MAX_SITEMAP_URLS,
-  DEFAULT_MAX_SITEMAP_LINKS,
+  DEFAULT_MAX_SITEMAP_DEPTH,
 } from "../server/sitemapExtractor";
 
 // Helper to create a local HTTP server for testing the API handler
@@ -167,9 +167,9 @@ async function runTests() {
   console.log("✓ PASS: parseTextSitemap extracts valid URLs line by line");
 
   // 6. extractSitemapUrls engine test with raw XML
-  console.log("Test 6: extractSitemapUrls engine with raw XML input, 5M URL limit and 7 sitemap links limit");
+  console.log("Test 6: extractSitemapUrls engine with raw XML input and 5M URL limit");
   assert.equal(DEFAULT_MAX_SITEMAP_URLS, 5000000);
-  assert.equal(DEFAULT_MAX_SITEMAP_LINKS, 7);
+  assert.ok(DEFAULT_MAX_SITEMAP_DEPTH >= 25);
   const directExtraction = await extractSitemapUrls({
     xml: sampleUrlset,
     sitemapUrl: "https://example.com/sitemap.xml",

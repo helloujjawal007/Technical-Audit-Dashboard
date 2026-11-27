@@ -2,8 +2,7 @@ import { safeFetchWithSsrfCheck } from "./ssrfValidator.js";
 import type { SitemapExtractionResult, SitemapUrlEntry } from "../src/types";
 
 export const DEFAULT_MAX_SITEMAP_URLS = 5000000;
-export const DEFAULT_MAX_SITEMAP_LINKS = 7;
-export const DEFAULT_MAX_SITEMAP_DEPTH = 7;
+export const DEFAULT_MAX_SITEMAP_DEPTH = 25;
 
 export interface ExtractSitemapOptions {
   sitemapUrl?: string;
@@ -368,7 +367,7 @@ async function traverseAndExtract(params: {
 export async function extractSitemapUrls(options: ExtractSitemapOptions): Promise<SitemapExtractionResult> {
   const startTime = Date.now();
   const maxUrls = options.maxUrls || DEFAULT_MAX_SITEMAP_URLS;
-  const maxDepth = Math.min(Math.max(1, options.maxDepth || options.maxSitemapLinks || DEFAULT_MAX_SITEMAP_DEPTH), 15);
+  const maxDepth = Math.min(Math.max(1, options.maxDepth || DEFAULT_MAX_SITEMAP_DEPTH), 50);
   const warnings: string[] = [];
 
   // Case 1: Raw XML provided directly
