@@ -209,13 +209,14 @@ export function parseTextSitemap(text: string, sitemapSource: string): SitemapUr
 async function fetchSitemapUrl(url: string): Promise<{ content: string | null; finalUrl: string | null; error?: string }> {
   try {
     const { response: res, finalUrl } = await safeFetchWithSsrfCheck(url, {
+      maxSizeBytes: 50 * 1024 * 1024, // 50 MB standard XML sitemap limit
       headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; ODS-AuditBot/2.0; +https://onlinedigitalsolution.com)",
+        "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
         "Accept": "application/xml,text/xml,text/plain,*/*",
         "Accept-Encoding": "gzip, deflate, br",
         "Connection": "keep-alive",
       },
-      signal: AbortSignal.timeout(9000),
+      signal: AbortSignal.timeout(15000),
     });
 
     if (res.ok) {
@@ -418,6 +419,12 @@ export async function extractSitemapUrls(options: ExtractSitemapOptions): Promis
   let sitemapContent = initialRes.content;
 
   if (!sitemapContent || (!isXmlContent(sitemapContent) && !sitemapContent.includes("http"))) {
+    const reason =
+      initialRes.error ||
+      (sitemapContent
+        ? "Response was not valid XML/sitemap text (possible HTML challenge or compressed/truncated stream)"
+        : "Empty response or 404 Not Found");
+
     // If the user specified a specific sitemap URL, do NOT discover other sitemaps on the root domain
     if (isDirectSitemapUrl) {
       return {
@@ -428,7 +435,7 @@ export async function extractSitemapUrls(options: ExtractSitemapOptions): Promis
         urlStrings: [],
         sitemapsChecked: [targetUrl],
         isIndex: false,
-        error: `Could not retrieve the specified sitemap at ${targetUrl} (${initialRes.error || "404 Not Found"}). Crawling was strictly restricted to this provided URL.`,
+        error: `Could not retrieve the specified sitemap at ${targetUrl} (${reason}). Crawling was strictly restricted to this provided URL.`,
         durationMs: Date.now() - startTime,
       };
     }
@@ -447,7 +454,7 @@ export async function extractSitemapUrls(options: ExtractSitemapOptions): Promis
         urlStrings: [],
         sitemapsChecked: [targetUrl],
         isIndex: false,
-        error: `No valid XML sitemap found at ${targetUrl}. We checked /sitemap.xml, /sitemap_index.xml, and robots.txt. (${initialRes.error || "404 Not Found"})`,
+        error: `No valid XML sitemap found at ${targetUrl}. We checked /sitemap.xml, /sitemap_index.xml, and robots.txt. (${reason})`,
         durationMs: Date.now() - startTime,
       };
     }
