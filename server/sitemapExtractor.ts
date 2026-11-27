@@ -1,4 +1,4 @@
-import { safeFetchWithSsrfCheck } from "./ssrfValidator";
+import { safeFetchWithSsrfCheck } from "./ssrfValidator.js";
 import type { SitemapExtractionResult, SitemapUrlEntry } from "../src/types";
 
 export const DEFAULT_MAX_SITEMAP_URLS = 5000000;

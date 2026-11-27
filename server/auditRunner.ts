@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { parseHTML } from "linkedom";
-import { safeFetchWithSsrfCheck } from "./ssrfValidator";
+import { safeFetchWithSsrfCheck } from "./ssrfValidator.js";
 
 export type NonAuditableReason = "client-rendered" | "waf-challenge" | "default-hosting" | "parked-domain";
 

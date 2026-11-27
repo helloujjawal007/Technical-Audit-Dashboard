@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { handleSeoAudit } from "../server/auditRunner";
+import { handleSeoAudit } from "../server/auditRunner.js";
 
 function parseJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve) => {

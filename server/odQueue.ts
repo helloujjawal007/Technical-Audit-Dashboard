@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { handleSeoAudit, generateOdTakeaways } from "./auditRunner";
-import { generateAuditPdfOnDisk } from "./pdfGenerator";
-import { buildClientSeoAuditReport } from "../src/lib/seoReportBuilder";
-import { redactUrl, safeFetchWithSsrfCheck } from "./ssrfValidator";
+import { handleSeoAudit, generateOdTakeaways } from "./auditRunner.js";
+import { generateAuditPdfOnDisk } from "./pdfGenerator.js";
+import { buildClientSeoAuditReport } from "../src/lib/seoReportBuilder.js";
+import { redactUrl, safeFetchWithSsrfCheck } from "./ssrfValidator.js";
 import type { OdAuditRequest, OdJob, OdQueueStatus, AuditResult } from "../src/types";
 
 // Configuration defaults

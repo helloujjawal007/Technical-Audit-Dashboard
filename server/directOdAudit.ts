@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createClient } from "@supabase/supabase-js";
-import { handleSeoAudit } from "./auditRunner";
+import { handleSeoAudit } from "./auditRunner.js";
 import type { AuditResult } from "../src/types";
 
 export interface DirectOdAuditBody {

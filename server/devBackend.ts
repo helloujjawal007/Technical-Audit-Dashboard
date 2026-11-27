@@ -3,12 +3,12 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { handleSeoAudit } from "./auditRunner";
-import { generateAuditPdfOnDisk } from "./pdfGenerator";
-import { enqueueOdJob, getAllOdJobs, getOdQueueStatus, retryJobCallback } from "./odQueue";
-import { executeDirectOdAudit } from "./directOdAudit";
-import { extractSitemapUrls } from "./sitemapExtractor";
-import { validateWebsiteUrl, validateCallbackUrl } from "./ssrfValidator";
+import { handleSeoAudit } from "./auditRunner.js";
+import { generateAuditPdfOnDisk } from "./pdfGenerator.js";
+import { enqueueOdJob, getAllOdJobs, getOdQueueStatus, retryJobCallback } from "./odQueue.js";
+import { executeDirectOdAudit } from "./directOdAudit.js";
+import { extractSitemapUrls } from "./sitemapExtractor.js";
+import { validateWebsiteUrl, validateCallbackUrl } from "./ssrfValidator.js";
 import type { AuditResult, OdAuditRequest } from "../src/types";
 
 function parseJsonBody(req: IncomingMessage): Promise<{ data: Record<string, unknown>; error?: string }> {

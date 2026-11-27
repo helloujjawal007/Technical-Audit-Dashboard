@@ -7,7 +7,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { extractSitemapUrls } from "../server/sitemapExtractor";
+import { extractSitemapUrls } from "../server/sitemapExtractor.js";
 
 export const maxDuration = 60;
 

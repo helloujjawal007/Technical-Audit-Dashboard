@@ -7,7 +7,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { handleDirectOdAuditRequest } from "../../server/directOdAudit";
+import { handleDirectOdAuditRequest } from "../../server/directOdAudit.js";
 
 // Vercel Serverless Function Configuration
 export const maxDuration = 60;
