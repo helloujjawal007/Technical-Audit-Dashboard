@@ -227,7 +227,7 @@ export function SitemapExtractor({
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Crawls strictly the provided sitemap URL and digs into up to 7 child sitemap links (extracting up to 5,000,000 page URLs).
+              Crawls strictly the provided sitemap URL and digs up to 7 levels deep (penetration) into nested sitemaps (extracting up to 5,000,000 page URLs).
             </p>
           </div>
         </div>

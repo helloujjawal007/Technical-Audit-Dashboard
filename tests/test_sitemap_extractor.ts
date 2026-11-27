@@ -180,8 +180,8 @@ async function runTests() {
   assert.equal(directExtraction.urlStrings.length, 2);
   console.log("✓ PASS: extractSitemapUrls engine returns structured payload from raw XML");
 
-  // 6b. Sitemap Index with 12 child sitemaps caps digging at 7 child sitemaps
-  console.log("Test 6b: Sitemap Index caps digging at 7 child sitemaps");
+  // 6b. Sitemap Index discovers all sibling child sitemaps (not capped at 7 siblings; 7 = penetration depth)
+  console.log("Test 6b: Sitemap Index discovers all 12 sibling child sitemaps and supports 7-level penetration");
   const twelveChildIndex = `<?xml version="1.0" encoding="UTF-8"?>
   <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     ${Array.from({ length: 12 }, (_, i) => `<sitemap><loc>https://example.com/child-${i + 1}.xml</loc></sitemap>`).join("\n")}
@@ -190,9 +190,9 @@ async function runTests() {
     xml: twelveChildIndex,
     sitemapUrl: "https://example.com/sitemap_index.xml",
   });
-  // Root index (1) + up to 7 child sitemaps = at most 8 checked
-  assert.ok(indexExtraction.sitemapsChecked.length <= 8, `Expected <= 8 sitemaps checked, got ${indexExtraction.sitemapsChecked.length}`);
-  console.log("✓ PASS: Sitemap Index strictly digs into at most 7 child sitemap links");
+  // Root index (1) + all 12 sibling child sitemaps = 13 checked
+  assert.equal(indexExtraction.sitemapsChecked.length, 13, `Expected 13 sitemaps checked (1 root + 12 children), got ${indexExtraction.sitemapsChecked.length}`);
+  console.log("✓ PASS: Sitemap Index discovers all sibling child sitemaps (7 = penetration depth)");
 
   // 7. API Route Integration Tests
   const server = createTestServer();
