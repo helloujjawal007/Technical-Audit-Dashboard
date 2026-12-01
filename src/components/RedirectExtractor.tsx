@@ -87,8 +87,8 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
         return;
       }
 
-      // Multi-batch chunked execution (prevents Vercel 60s timeout on large sites)
-      const BATCH_CHUNK_SIZE = 75;
+      // Multi-batch chunked execution (40 pages/batch keeps every Vercel call fast & allows unlimited scan duration up to 5M pages)
+      const BATCH_CHUNK_SIZE = 40;
       const normalizeForQueue = (raw: string) => {
         const withProto = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
         try {
@@ -549,7 +549,9 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
               </span>
 
               <span className="text-[11px] text-slate-400 font-medium">
-                {result.durationMs}ms
+                {result.durationMs >= 60000
+                  ? `${Math.floor(result.durationMs / 60000)}m ${Math.round((result.durationMs % 60000) / 1000)}s`
+                  : `${(result.durationMs / 1000).toFixed(1)}s`}
               </span>
             </div>
 
