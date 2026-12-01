@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState, lazy, Suspense } from "react";
-import { AlertCircle, Loader2, History, Ghost, BarChart3, ArrowLeft, CheckCircle2, FileCode2 } from "lucide-react";
+import { AlertCircle, Loader2, History, Ghost, BarChart3, ArrowLeft, CheckCircle2, FileCode2, ArrowRightLeft } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import { isSuperAdminUser } from "@/lib/admin";
 import { invokeEdgeFunction } from "@/lib/api";
 import { AuditForm } from "@/components/AuditForm";
 import { SitemapExtractor } from "@/components/SitemapExtractor";
+import { RedirectExtractor } from "@/components/RedirectExtractor";
 import { HistoryList } from "@/components/HistoryList";
 import { ResultsView } from "@/components/ResultsView";
 import { CrawlResultsView } from "@/components/CrawlResultsView";
@@ -117,7 +118,7 @@ function App() {
   const [crawlTotalDiscovered, setCrawlTotalDiscovered] = useState<number | null>(null);
 
   // Dashboard tool tab & sitemap integration
-  const [dashboardToolTab, setDashboardToolTab] = useState<"audit" | "sitemap">("audit");
+  const [dashboardToolTab, setDashboardToolTab] = useState<"audit" | "sitemap" | "redirects">("audit");
   const [pendingBatchUrls, setPendingBatchUrls] = useState<string>("");
 
   // When user signs in via Magic Link, automatically prompt them to set their account password
@@ -1000,6 +1001,18 @@ function App() {
                         <FileCode2 className="w-3.5 h-3.5 text-teal-600" />
                         <span>Sitemap Extractor</span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setDashboardToolTab("redirects")}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition ${
+                          dashboardToolTab === "redirects"
+                            ? "bg-white text-amber-700 shadow-xs font-bold"
+                            : "text-slate-500 hover:text-amber-700"
+                        }`}
+                      >
+                        <ArrowRightLeft className="w-3.5 h-3.5 text-amber-600" />
+                        <span>Redirecting Links</span>
+                      </button>
                     </div>
                   </div>
 
@@ -1016,6 +1029,12 @@ function App() {
                       setDashboardToolTab("audit");
                       setHistoryTab("multiple");
                     }}
+                    onAuditSinglePage={(url) => {
+                      handleAudit(url, "single", "standard");
+                    }}
+                  />
+                ) : dashboardToolTab === "redirects" ? (
+                  <RedirectExtractor
                     onAuditSinglePage={(url) => {
                       handleAudit(url, "single", "standard");
                     }}

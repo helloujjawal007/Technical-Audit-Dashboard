@@ -1,0 +1,400 @@
+import { parseHTML } from "linkedom";
+import { safeFetchWithSsrfCheck } from "./ssrfValidator.js";
+import { extractSitemapUrls } from "./sitemapExtractor.js";
+import type { RedirectExtractionResult, RedirectingLinkEntry } from "../src/types.js";
+
+export interface ExtractRedirectsOptions {
+  url?: string;
+  pageUrls?: string[];
+  mode?: "crawl" | "single" | "batch";
+  maxPages?: number;
+}
+
+interface RedirectProbeResult {
+  isRedirect: boolean;
+  statusCode: number;
+  redirectTarget: string;
+  finalUrl: string;
+  hops: number;
+}
+
+const DEFAULT_MAX_PAGES = 50;
+const HARD_MAX_PAGES = 200;
+const SOFT_TIME_BUDGET_MS = 45000;
+
+const BROWSER_HEADERS = {
+  "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+  "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "Accept-Encoding": "gzip, deflate, br",
+  "Connection": "keep-alive",
+};
+
+function normalizeHostname(host: string): string {
+  return host.toLowerCase().replace(/^www\./, "");
+}
+
+function normalizeUrlWithoutHash(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.hash = "";
+    return parsed.href;
+  } catch {
+    return rawUrl.split("#")[0].trim();
+  }
+}
+
+function isSameSite(urlA: string, rootHost: string): boolean {
+  try {
+    const parsed = new URL(urlA);
+    return normalizeHostname(parsed.hostname) === normalizeHostname(rootHost);
+  } catch {
+    return false;
+  }
+}
+
+function isSkippableHref(href: string): boolean {
+  const trimmed = href.trim().toLowerCase();
+  return (
+    !trimmed ||
+    trimmed.startsWith("#") ||
+    trimmed.startsWith("mailto:") ||
+    trimmed.startsWith("tel:") ||
+    trimmed.startsWith("javascript:") ||
+    trimmed.startsWith("data:") ||
+    trimmed.startsWith("blob:")
+  );
+}
+
+/**
+ * Extracts all internal <a href="..."> links from a page's HTML.
+ */
+export function extractInternalLinksFromHtml(
+  html: string,
+  pageUrl: string,
+  rootHost: string
+): Array<{ url: string; anchorText: string }> {
+  const { document } = parseHTML(html);
+  const anchors = document.querySelectorAll("a[href]");
+  const results: Array<{ url: string; anchorText: string }> = [];
+  const seenOnPage = new Set<string>();
+
+  for (const a of anchors) {
+    const rawHref = (a.getAttribute("href") || "").trim();
+    if (isSkippableHref(rawHref)) continue;
+
+    let resolved: string;
+    try {
+      const parsed = new URL(rawHref, pageUrl);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
+      parsed.hash = "";
+      resolved = parsed.href;
+    } catch {
+      continue;
+    }
+
+    if (!isSameSite(resolved, rootHost)) continue;
+    // Skip common non-HTML static asset extensions to focus on page/route links
+    if (/\.(png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|css|js|mp4|mp3|zip)(\?|$)/i.test(resolved)) {
+      continue;
+    }
+
+    if (!seenOnPage.has(resolved)) {
+      seenOnPage.add(resolved);
+      const anchorText = (a.textContent || "").replace(/\s+/g, " ").trim().slice(0, 120);
+      results.push({ url: resolved, anchorText });
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Probes a single URL without auto-following redirects so we capture exact 3xx status and Location target.
+ * Follows up to 5 hops manually to compute finalUrl and hop count.
+ */
+async function probeRedirectStatus(targetUrl: string): Promise<RedirectProbeResult> {
+  const maxHops = 5;
+  let currentUrl = targetUrl;
+  let firstStatusCode = 0;
+  let firstTarget = "";
+  let hops = 0;
+  const visited = new Set<string>([currentUrl]);
+
+  for (let i = 0; i < maxHops; i++) {
+    let res: Response | null = null;
+    try {
+      const headAttempt = await safeFetchWithSsrfCheck(currentUrl, {
+        method: "HEAD",
+        followRedirects: false,
+        headers: BROWSER_HEADERS,
+        signal: AbortSignal.timeout(6000),
+      });
+      res = headAttempt.response;
+
+      // Some servers block HEAD with 405 or 501; retry with GET
+      if (res.status === 405 || res.status === 501) {
+        const getAttempt = await safeFetchWithSsrfCheck(currentUrl, {
+          method: "GET",
+          followRedirects: false,
+          headers: BROWSER_HEADERS,
+          signal: AbortSignal.timeout(6000),
+        });
+        res = getAttempt.response;
+      }
+    } catch {
+      break;
+    }
+
+    if (!res) break;
+
+    const isRedirect = res.status >= 300 && res.status < 400;
+    const location = res.headers.get("location");
+
+    if (isRedirect && location) {
+      let nextUrl: string;
+      try {
+        nextUrl = new URL(location, currentUrl).href;
+      } catch {
+        break;
+      }
+
+      if (hops === 0) {
+        firstStatusCode = res.status;
+        firstTarget = nextUrl;
+      }
+      hops++;
+
+      if (visited.has(nextUrl)) {
+        break;
+      }
+      visited.add(nextUrl);
+      currentUrl = nextUrl;
+      continue;
+    }
+
+    break;
+  }
+
+  return {
+    isRedirect: hops > 0 && firstStatusCode >= 300 && firstStatusCode < 400,
+    statusCode: firstStatusCode,
+    redirectTarget: firstTarget,
+    finalUrl: currentUrl,
+    hops,
+  };
+}
+
+/**
+ * Main engine: crawls target page(s), extracts internal links, probes each unique internal link
+ * for 3xx redirects, and returns (pageUrl, redirectingUrl) pairs.
+ */
+export async function extractRedirectingLinks(
+  options: ExtractRedirectsOptions
+): Promise<RedirectExtractionResult> {
+  const startTime = Date.now();
+  const mode: "crawl" | "single" | "batch" =
+    options.mode || (Array.isArray(options.pageUrls) && options.pageUrls.length > 0 ? "batch" : "crawl");
+  const maxPages = Math.min(Math.max(1, options.maxPages || DEFAULT_MAX_PAGES), HARD_MAX_PAGES);
+  const warnings: string[] = [];
+
+  let targetUrl = (options.url || "").trim();
+  if (!targetUrl && Array.isArray(options.pageUrls) && options.pageUrls.length > 0) {
+    targetUrl = options.pageUrls[0].trim();
+  }
+
+  if (!targetUrl) {
+    return {
+      success: false,
+      targetUrl: "",
+      mode,
+      pagesScanned: 0,
+      uniqueInternalLinksChecked: 0,
+      totalRedirectingLinks: 0,
+      entries: [],
+      error: "Please enter a valid website or page URL.",
+      durationMs: Date.now() - startTime,
+    };
+  }
+
+  if (!/^https?:\/\//i.test(targetUrl)) {
+    targetUrl = `https://${targetUrl}`;
+  }
+
+  let parsedRoot: URL;
+  try {
+    parsedRoot = new URL(targetUrl);
+  } catch {
+    return {
+      success: false,
+      targetUrl,
+      mode,
+      pagesScanned: 0,
+      uniqueInternalLinksChecked: 0,
+      totalRedirectingLinks: 0,
+      entries: [],
+      error: `Invalid URL format: ${targetUrl}`,
+      durationMs: Date.now() - startTime,
+    };
+  }
+
+  const rootHost = parsedRoot.hostname;
+  const normalizedTarget = normalizeUrlWithoutHash(parsedRoot.href);
+
+  // 1. Determine list of pages to scan
+  let pagesToScan: string[] = [];
+
+  if (mode === "single") {
+    pagesToScan = [normalizedTarget];
+  } else if (mode === "batch") {
+    const rawList = Array.isArray(options.pageUrls) ? options.pageUrls : [];
+    pagesToScan = Array.from(
+      new Set(
+        rawList
+          .map((u) => u.trim())
+          .filter(Boolean)
+          .map((u) => (/^https?:\/\//i.test(u) ? u : `https://${u}`))
+          .map(normalizeUrlWithoutHash)
+      )
+    ).slice(0, maxPages);
+
+    if (pagesToScan.length === 0) {
+      pagesToScan = [normalizedTarget];
+    }
+  } else {
+    // mode === "crawl": try sitemap first for fast discovery, then fallback/augment with BFS from homepage
+    const discovered = new Set<string>([normalizedTarget]);
+    try {
+      const origin = `${parsedRoot.protocol}//${parsedRoot.host}`;
+      const sitemapRes = await extractSitemapUrls({
+        sitemapUrl: origin,
+        maxUrls: maxPages * 2,
+      });
+      if (sitemapRes.success && sitemapRes.urlStrings.length > 0) {
+        for (const u of sitemapRes.urlStrings) {
+          if (discovered.size >= maxPages) break;
+          if (isSameSite(u, rootHost)) {
+            discovered.add(normalizeUrlWithoutHash(u));
+          }
+        }
+      }
+    } catch {
+      // Fall back to internal link BFS below
+    }
+    pagesToScan = Array.from(discovered).slice(0, maxPages);
+  }
+
+  // 2. Fetch pages and collect (pageUrl, internalLink, anchorText)
+  const pageLinkOccurrences: Array<{ pageUrl: string; linkUrl: string; anchorText: string }> = [];
+  const uniqueInternalLinks = new Set<string>();
+  const scannedPages = new Set<string>();
+  const queue = [...pagesToScan];
+  const queuedSet = new Set<string>(pagesToScan);
+
+  const pageBatchSize = 6;
+  while (queue.length > 0 && scannedPages.size < maxPages) {
+    if (Date.now() - startTime > SOFT_TIME_BUDGET_MS * 0.55) {
+      warnings.push(`Stopped scanning additional pages at ${scannedPages.size} pages to stay within execution budget.`);
+      break;
+    }
+
+    const batch = queue.splice(0, Math.min(pageBatchSize, maxPages - scannedPages.size));
+    await Promise.allSettled(
+      batch.map(async (pageUrl) => {
+        if (scannedPages.has(pageUrl)) return;
+        scannedPages.add(pageUrl);
+
+        try {
+          const { response, finalUrl } = await safeFetchWithSsrfCheck(pageUrl, {
+            method: "GET",
+            headers: BROWSER_HEADERS,
+            signal: AbortSignal.timeout(8000),
+          });
+
+          if (!response.ok) return;
+          const contentType = (response.headers.get("content-type") || "").toLowerCase();
+          if (contentType && !contentType.includes("text/html") && !contentType.includes("application/xhtml")) {
+            return;
+          }
+
+          const html = await response.text();
+          const effectivePageUrl = normalizeUrlWithoutHash(finalUrl || pageUrl);
+          const links = extractInternalLinksFromHtml(html, effectivePageUrl, rootHost);
+
+          for (const item of links) {
+            pageLinkOccurrences.push({
+              pageUrl: effectivePageUrl,
+              linkUrl: item.url,
+              anchorText: item.anchorText,
+            });
+            uniqueInternalLinks.add(item.url);
+
+            // In crawl mode, if sitemap didn't give enough pages, enqueue discovered internal pages
+            if (mode === "crawl" && scannedPages.size + queue.length < maxPages && !queuedSet.has(item.url)) {
+              queuedSet.add(item.url);
+              queue.push(item.url);
+            }
+          }
+        } catch {
+          // Skip unreachable pages
+        }
+      })
+    );
+  }
+
+  // 3. Probe each unique internal link for 3xx redirects
+  const probeCache = new Map<string, RedirectProbeResult>();
+  const linkList = Array.from(uniqueInternalLinks);
+  const probeBatchSize = 15;
+
+  for (let i = 0; i < linkList.length; i += probeBatchSize) {
+    if (Date.now() - startTime > SOFT_TIME_BUDGET_MS) {
+      warnings.push(
+        `Checked ${probeCache.size} of ${linkList.length} unique internal links before reaching time budget.`
+      );
+      break;
+    }
+
+    const chunk = linkList.slice(i, i + probeBatchSize);
+    await Promise.allSettled(
+      chunk.map(async (linkUrl) => {
+        const probe = await probeRedirectStatus(linkUrl);
+        probeCache.set(linkUrl, probe);
+      })
+    );
+  }
+
+  // 4. Build (pageUrl, redirectingUrl) output entries
+  const entries: RedirectingLinkEntry[] = [];
+  const seenPairs = new Set<string>();
+
+  for (const occ of pageLinkOccurrences) {
+    const probe = probeCache.get(occ.linkUrl);
+    if (!probe || !probe.isRedirect) continue;
+
+    const pairKey = `${occ.pageUrl}|||${occ.linkUrl}`;
+    if (seenPairs.has(pairKey)) continue;
+    seenPairs.add(pairKey);
+
+    entries.push({
+      pageUrl: occ.pageUrl,
+      redirectingUrl: occ.linkUrl,
+      statusCode: probe.statusCode,
+      redirectTarget: probe.redirectTarget,
+      finalUrl: probe.finalUrl,
+      hops: probe.hops,
+      anchorText: occ.anchorText || undefined,
+    });
+  }
+
+  return {
+    success: true,
+    targetUrl: normalizedTarget,
+    mode,
+    pagesScanned: scannedPages.size,
+    uniqueInternalLinksChecked: probeCache.size,
+    totalRedirectingLinks: entries.length,
+    entries,
+    warnings: warnings.length > 0 ? warnings : undefined,
+    durationMs: Date.now() - startTime,
+  };
+}

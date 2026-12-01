@@ -375,7 +375,12 @@ export const MAX_SAFE_RESPONSE_BYTES = 5 * 1024 * 1024; // 5 MB cap (C12, Item 9
 
 export async function safeFetchWithSsrfCheck(
   targetUrl: string,
-  options: RequestInit & { maxRedirects?: number; maxSizeBytes?: number; allowLocalhostForTesting?: boolean } = {}
+  options: RequestInit & {
+    maxRedirects?: number;
+    maxSizeBytes?: number;
+    allowLocalhostForTesting?: boolean;
+    followRedirects?: boolean;
+  } = {}
 ): Promise<{ response: Response; finalUrl: string; redirectChain: string[] }> {
   // Item 8: Prove allowLocalhostForTesting is forbidden in production
   if (options.allowLocalhostForTesting) {
@@ -534,6 +539,14 @@ export async function safeFetchWithSsrfCheck(
 
     const isRedirect = res.status >= 300 && res.status < 400;
     const location = res.headers.get("location");
+
+    if (options.followRedirects === false && isRedirect) {
+      const nextUrl = location ? new URL(location, currentUrl).href : currentUrl;
+      if (location) {
+        redirectChain.push(nextUrl);
+      }
+      return { response: res, finalUrl: nextUrl, redirectChain };
+    }
 
     if (isRedirect && location) {
       if (i >= maxRedirects) {

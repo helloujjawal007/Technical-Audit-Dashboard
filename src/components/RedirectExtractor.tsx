@@ -1,0 +1,567 @@
+import { useState, useMemo } from "react";
+import {
+  ArrowRightLeft,
+  Globe,
+  Search,
+  Copy,
+  Check,
+  Download,
+  Loader2,
+  AlertCircle,
+  ExternalLink,
+  RefreshCw,
+  X,
+  Play,
+  Layers,
+} from "lucide-react";
+import { extractRedirectsApi } from "@/lib/api";
+import type { RedirectExtractionResult } from "@/types";
+
+interface RedirectExtractorProps {
+  onAuditSinglePage?: (url: string) => void;
+}
+
+export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps) {
+  const [mode, setMode] = useState<"crawl" | "single" | "batch">("crawl");
+  const [targetUrl, setTargetUrl] = useState("");
+  const [batchUrlsInput, setBatchUrlsInput] = useState("");
+  const [maxPages, setMaxPages] = useState<number>(50);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<RedirectExtractionResult | null>(null);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [copiedAll, setCopiedAll] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 50;
+
+  const handleExtract = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setError(null);
+
+    if (mode !== "batch" && !targetUrl.trim()) {
+      setError("Please enter a website or page URL.");
+      return;
+    }
+
+    const parsedBatch = batchUrlsInput
+      .split(/[\n,]+/)
+      .map((u) => u.trim())
+      .filter(Boolean);
+
+    if (mode === "batch" && parsedBatch.length === 0) {
+      setError("Please paste at least one page URL to scan.");
+      return;
+    }
+
+    setLoading(true);
+    setCurrentPage(1);
+
+    try {
+      const data = await extractRedirectsApi({
+        url: mode !== "batch" ? targetUrl.trim() : parsedBatch[0],
+        pageUrls: mode === "batch" ? parsedBatch : undefined,
+        mode,
+        maxPages,
+      });
+
+      if (!data.success) {
+        setError(data.error || "Failed to extract redirecting internal links.");
+        setResult(null);
+      } else {
+        setResult(data);
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to extract redirecting internal links.");
+      setResult(null);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const filteredEntries = useMemo(() => {
+    if (!result?.entries) return [];
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return result.entries;
+    return result.entries.filter(
+      (entry) =>
+        entry.pageUrl.toLowerCase().includes(q) ||
+        entry.redirectingUrl.toLowerCase().includes(q) ||
+        entry.redirectTarget.toLowerCase().includes(q) ||
+        String(entry.statusCode).includes(q) ||
+        (entry.anchorText && entry.anchorText.toLowerCase().includes(q))
+    );
+  }, [result, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredEntries.length / pageSize));
+  const paginatedEntries = useMemo(() => {
+    const start = (currentPage - 1) * pageSize;
+    return filteredEntries.slice(start, start + pageSize);
+  }, [filteredEntries, currentPage]);
+
+  const handleCopyAll = async () => {
+    if (filteredEntries.length === 0) return;
+    const text = filteredEntries
+      .map((e) => `${e.pageUrl}\t${e.redirectingUrl}\t${e.statusCode}\t${e.redirectTarget}`)
+      .join("\n");
+    await navigator.clipboard.writeText(text);
+    setCopiedAll(true);
+    setTimeout(() => setCopiedAll(false), 2000);
+  };
+
+  const handleCopySingle = async (key: string, text: string) => {
+    await navigator.clipboard.writeText(text);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1500);
+  };
+
+  const handleExportCsv = () => {
+    if (filteredEntries.length === 0) return;
+    const headers = ["Page", "Redirecting URL", "Status", "Redirects To", "Final URL", "Hops", "Anchor Text"];
+    const escapeCsv = (val: string | number | undefined) => {
+      const s = String(val ?? "");
+      if (s.includes(",") || s.includes('"') || s.includes("\n")) {
+        return `"${s.replace(/"/g, '""')}"`;
+      }
+      return s;
+    };
+
+    const rows = filteredEntries.map((e) =>
+      [
+        escapeCsv(e.pageUrl),
+        escapeCsv(e.redirectingUrl),
+        escapeCsv(e.statusCode),
+        escapeCsv(e.redirectTarget),
+        escapeCsv(e.finalUrl),
+        escapeCsv(e.hops),
+        escapeCsv(e.anchorText || ""),
+      ].join(",")
+    );
+
+    const csv = [headers.join(","), ...rows].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "redirecting_internal_links.csv";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="bg-white rounded-3xl border border-slate-200/80 shadow-sm p-5 sm:p-6">
+      {/* Header */}
+      <div className="flex items-center justify-between gap-3 mb-5">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center text-white shadow-md shadow-amber-500/20">
+            <ArrowRightLeft className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h3 className="text-base font-extrabold text-slate-800 tracking-tight">
+                Redirecting Internal Links Extractor
+              </h3>
+              <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200/50 uppercase tracking-wider">
+                3xx Finder
+              </span>
+            </div>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Finds internal links returning 301/302/307/308 redirects and shows the exact Page + Redirecting URL.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Mode Switcher */}
+      <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+        <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200/70">
+          <button
+            type="button"
+            onClick={() => {
+              setMode("crawl");
+              setError(null);
+            }}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+              mode === "crawl"
+                ? "bg-white text-slate-800 shadow-xs"
+                : "text-slate-500 hover:text-slate-700"
+            }`}
+          >
+            Full Site Crawl
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode("single");
+              setError(null);
+            }}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+              mode === "single"
+                ? "bg-white text-slate-800 shadow-xs"
+                : "text-slate-500 hover:text-slate-700"
+            }`}
+          >
+            Single Page
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode("batch");
+              setError(null);
+            }}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+              mode === "batch"
+                ? "bg-white text-slate-800 shadow-xs"
+                : "text-slate-500 hover:text-slate-700"
+            }`}
+          >
+            Paste Page URLs
+          </button>
+        </div>
+
+        {mode !== "single" && (
+          <div className="flex items-center gap-2 text-xs">
+            <span className="text-slate-500 font-semibold flex items-center gap-1">
+              <Layers className="w-3.5 h-3.5 text-slate-400" />
+              Max Pages:
+            </span>
+            <select
+              value={maxPages}
+              onChange={(e) => setMaxPages(Number(e.target.value))}
+              className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+            >
+              <option value={25}>25 pages</option>
+              <option value={50}>50 pages</option>
+              <option value={100}>100 pages</option>
+              <option value={200}>200 pages</option>
+            </select>
+          </div>
+        )}
+      </div>
+
+      {/* Form */}
+      <form onSubmit={handleExtract} className="space-y-4">
+        {mode !== "batch" ? (
+          <div>
+            <label className="text-xs font-bold text-slate-600 block mb-1.5">
+              {mode === "single" ? "Page URL" : "Website Domain or Starting URL"}
+            </label>
+            <div className="relative flex items-center">
+              <div className="absolute left-3.5 flex items-center gap-1.5 text-slate-400 pointer-events-none">
+                <Globe className="w-4 h-4 text-amber-500" />
+              </div>
+              <input
+                type="text"
+                value={targetUrl}
+                onChange={(e) => setTargetUrl(e.target.value)}
+                placeholder={
+                  mode === "single"
+                    ? "e.g., https://example.com/services"
+                    : "e.g., https://example.com"
+                }
+                className="w-full pl-10 pr-10 py-3 rounded-2xl border border-slate-200 bg-slate-50/50 text-sm font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-amber-500 focus:bg-white transition"
+              />
+              {targetUrl && (
+                <button
+                  type="button"
+                  onClick={() => setTargetUrl("")}
+                  className="absolute right-3 p-1 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-200/50 transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div>
+            <label className="text-xs font-bold text-slate-600 block mb-1.5">
+              Paste Page URLs (one per line)
+            </label>
+            <textarea
+              value={batchUrlsInput}
+              onChange={(e) => setBatchUrlsInput(e.target.value)}
+              rows={5}
+              placeholder={"https://example.com/\nhttps://example.com/about\nhttps://example.com/services"}
+              className="w-full p-3.5 rounded-2xl border border-slate-200 bg-slate-50/50 font-mono text-xs text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-amber-500 focus:bg-white transition"
+            />
+          </div>
+        )}
+
+        {error && (
+          <div className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-rose-50 text-rose-800 border border-rose-200 text-xs font-medium">
+            <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5 text-rose-600" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <div className="flex items-center gap-3 flex-wrap">
+          <button
+            type="submit"
+            disabled={loading}
+            className="flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white text-sm font-bold shadow-md shadow-amber-500/20 transition disabled:opacity-60 disabled:cursor-not-allowed active:scale-[0.99]"
+          >
+            {loading ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Scanning Pages &amp; Probing Links...</span>
+              </>
+            ) : (
+              <>
+                <ArrowRightLeft className="w-4 h-4" />
+                <span>Extract Redirecting Internal Links</span>
+              </>
+            )}
+          </button>
+
+          {result && (
+            <button
+              type="button"
+              onClick={() => handleExtract()}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 px-3.5 py-3 rounded-2xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition active:scale-95"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              <span>Re-scan</span>
+            </button>
+          )}
+        </div>
+      </form>
+
+      {/* Results View */}
+      {result && (
+        <div className="mt-6 pt-6 border-t border-slate-200/80 space-y-4 animate-fade-in">
+          {/* Summary Pills */}
+          <div className="flex items-center justify-between gap-3 flex-wrap bg-slate-50/80 p-3.5 rounded-2xl border border-slate-200/80">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold border ${
+                  result.totalRedirectingLinks > 0
+                    ? "bg-amber-100 text-amber-900 border-amber-200/70"
+                    : "bg-emerald-100 text-emerald-800 border-emerald-200/70"
+                }`}
+              >
+                <ArrowRightLeft className="w-3.5 h-3.5" />
+                {result.totalRedirectingLinks} Redirecting Internal Link
+                {result.totalRedirectingLinks === 1 ? "" : "s"}
+              </span>
+
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-bold border border-slate-200">
+                {result.pagesScanned} Page{result.pagesScanned === 1 ? "" : "s"} Scanned
+              </span>
+
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-bold border border-slate-200">
+                {result.uniqueInternalLinksChecked} Unique Links Checked
+              </span>
+
+              <span className="text-[11px] text-slate-400 font-medium">
+                {result.durationMs}ms
+              </span>
+            </div>
+
+            {filteredEntries.length > 0 && (
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={handleCopyAll}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition shadow-xs active:scale-95"
+                >
+                  {copiedAll ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <span className="text-emerald-700">Copied!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Copy All</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition shadow-xs active:scale-95"
+                >
+                  <Download className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Export CSV</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {result.warnings && result.warnings.length > 0 && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800 space-y-1">
+              {result.warnings.map((w, i) => (
+                <div key={i}>{w}</div>
+              ))}
+            </div>
+          )}
+
+          {/* Search bar */}
+          {result.entries.length > 0 && (
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="Filter by page URL, redirecting URL, status (301/302), or destination..."
+                className="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+              />
+            </div>
+          )}
+
+          {/* Table: Page + Redirecting URL */}
+          {result.entries.length === 0 ? (
+            <div className="p-6 rounded-2xl border border-emerald-200 bg-emerald-50/50 text-center text-xs font-semibold text-emerald-800">
+              No redirecting internal links found across {result.pagesScanned} scanned page(s) ({result.uniqueInternalLinksChecked} unique internal links checked).
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-slate-200 overflow-hidden bg-white">
+              <div className="max-h-[460px] overflow-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10">
+                    <tr>
+                      <th className="py-2.5 px-3 font-bold text-slate-600 w-10">#</th>
+                      <th className="py-2.5 px-3 font-bold text-slate-600">Page (Source)</th>
+                      <th className="py-2.5 px-3 font-bold text-slate-600">Redirecting URL</th>
+                      <th className="py-2.5 px-3 font-bold text-slate-600 whitespace-nowrap">Status</th>
+                      <th className="py-2.5 px-3 font-bold text-slate-600">Redirects To</th>
+                      <th className="py-2.5 px-3 font-bold text-slate-600 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {paginatedEntries.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-8 text-center text-slate-400 text-xs">
+                          No entries match your filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      paginatedEntries.map((entry, idx) => {
+                        const rowNum = (currentPage - 1) * pageSize + idx + 1;
+                        const rowKey = `${entry.pageUrl}|||${entry.redirectingUrl}`;
+                        return (
+                          <tr key={rowKey} className="hover:bg-amber-50/20 transition-colors">
+                            <td className="py-2.5 px-3 text-slate-400 font-mono text-[11px]">{rowNum}</td>
+                            <td className="py-2.5 px-3 font-mono text-[11px] text-slate-700 break-all max-w-[240px]">
+                              <a
+                                href={entry.pageUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="hover:text-teal-700 hover:underline inline-flex items-center gap-1"
+                              >
+                                <span>{entry.pageUrl}</span>
+                                <ExternalLink className="w-3 h-3 text-slate-300 flex-shrink-0" />
+                              </a>
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-[11px] text-amber-800 font-semibold break-all max-w-[240px]">
+                              <a
+                                href={entry.redirectingUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="hover:underline inline-flex items-center gap-1"
+                              >
+                                <span>{entry.redirectingUrl}</span>
+                              </a>
+                              {entry.anchorText && (
+                                <div className="text-[10px] font-sans font-normal text-slate-400 mt-0.5 truncate max-w-[220px]">
+                                  Anchor: "{entry.anchorText}"
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-md font-bold text-[10px] ${
+                                  entry.statusCode === 301 || entry.statusCode === 308
+                                    ? "bg-amber-100 text-amber-800"
+                                    : "bg-orange-100 text-orange-800"
+                                }`}
+                              >
+                                {entry.statusCode}
+                                {entry.hops > 1 ? ` (${entry.hops} hops)` : ""}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-[11px] text-slate-500 break-all max-w-[220px]">
+                              {entry.redirectTarget}
+                            </td>
+                            <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleCopySingle(rowKey, `${entry.pageUrl}\t${entry.redirectingUrl}`)
+                                  }
+                                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+                                  title="Copy Page & Redirecting URL"
+                                >
+                                  {copiedKey === rowKey ? (
+                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                                {onAuditSinglePage && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onAuditSinglePage(entry.pageUrl)}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-700 font-bold text-[10px] transition"
+                                    title="Audit source page"
+                                  >
+                                    <Play className="w-2.5 h-2.5 fill-current" />
+                                    <span>Audit</span>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between p-3 border-t border-slate-200 bg-slate-50/70 text-xs">
+                  <span className="text-slate-500">
+                    Showing {(currentPage - 1) * pageSize + 1} to{" "}
+                    {Math.min(currentPage * pageSize, filteredEntries.length)} of {filteredEntries.length} entries
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      disabled={currentPage === 1}
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                    >
+                      Previous
+                    </button>
+                    <span className="px-2 font-bold text-slate-700">
+                      Page {currentPage} of {totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      disabled={currentPage === totalPages}
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

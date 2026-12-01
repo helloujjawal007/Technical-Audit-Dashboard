@@ -1,4 +1,4 @@
-import type { AuditResult, CrawlPageResult } from "@/types";
+import type { AuditResult, CrawlPageResult, InternalLinkStatus } from "@/types";
 
 function csvEscape(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return "";
@@ -66,7 +66,7 @@ export function generateCrawlCsv(pages: CrawlPageResult[]): string {
     const descRec = cr.find((c) => c.element === "meta-description");
     const h1Rec = cr.find((c) => c.element === "h1");
     const brokenLinks = (r.internalLinkStatuses || []).filter((l) => (l.status ?? 0) === 0 || (l.status ?? 0) >= 400);
-    const redirectedLinks = (r.internalLinkStatuses || []).filter((l) => (l.status ?? 0) >= 300 && (l.status ?? 0) < 400);
+    const redirectedLinks = (r.internalLinkStatuses || []).filter(isRedirectedInternalLink);
     const internalLinkDetails = (r.internalLinkStatuses || []).map((l) =>
       `${l.href} → ${l.status || l.error}${l.redirect ? ` → ${l.redirect}` : ""}`
     ).join(" | ");
@@ -144,6 +144,31 @@ export function generateCrawlCsv(pages: CrawlPageResult[]): string {
   }
 
   return rows.map((row) => row.join(",")).join("\r\n");
+}
+
+function isRedirectedInternalLink(link: InternalLinkStatus): boolean {
+  return Boolean(link.redirect) || ((link.status ?? 0) >= 300 && (link.status ?? 0) < 400);
+}
+
+export function getRedirectedInternalLinks(pages: CrawlPageResult[]): { page: string; link: InternalLinkStatus }[] {
+  return pages.flatMap(({ url, result }) =>
+    (result?.internalLinkStatuses || [])
+      .filter(isRedirectedInternalLink)
+      .map((link) => ({ page: url, link }))
+  );
+}
+
+export function generateRedirectedInternalLinksCsv(pages: CrawlPageResult[]): string {
+  const rows: (string | number | null)[][] = [
+    ["Page", "Redirecting URL", "HTTP Status", "Redirect Destination"],
+    ...getRedirectedInternalLinks(pages).map(({ page, link }) => [
+      page,
+      link.href,
+      link.status,
+      link.redirect,
+    ]),
+  ];
+  return rows.map((row) => row.map(csvEscape).join(",")).join("\r\n");
 }
 
 export function downloadCsv(filename: string, csv: string): void {

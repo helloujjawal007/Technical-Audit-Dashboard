@@ -562,4 +562,27 @@ export interface OdQueueStatus {
   maxConcurrency: number;
 }
 
+export interface RedirectingLinkEntry {
+  pageUrl: string;
+  redirectingUrl: string;
+  statusCode: number;
+  redirectTarget: string;
+  finalUrl: string;
+  hops: number;
+  anchorText?: string;
+}
+
+export interface RedirectExtractionResult {
+  success: boolean;
+  targetUrl: string;
+  mode: "crawl" | "single" | "batch";
+  pagesScanned: number;
+  uniqueInternalLinksChecked: number;
+  totalRedirectingLinks: number;
+  entries: RedirectingLinkEntry[];
+  warnings?: string[];
+  error?: string;
+  durationMs: number;
+}
+
 

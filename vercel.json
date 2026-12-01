@@ -9,6 +9,10 @@
       "destination": "/api/extract-sitemap"
     },
     {
+      "source": "/functions/v1/extract-redirects",
+      "destination": "/api/extract-redirects"
+    },
+    {
       "source": "/functions/v1/get-ip",
       "destination": "/api/get-ip"
     },

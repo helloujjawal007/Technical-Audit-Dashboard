@@ -8,6 +8,7 @@ import { generateAuditPdfOnDisk } from "./pdfGenerator.js";
 import { enqueueOdJob, getAllOdJobs, getOdQueueStatus, retryJobCallback } from "./odQueue.js";
 import { executeDirectOdAudit } from "./directOdAudit.js";
 import { extractSitemapUrls } from "./sitemapExtractor.js";
+import { extractRedirectingLinks } from "./redirectExtractor.js";
 import { validateWebsiteUrl, validateCallbackUrl } from "./ssrfValidator.js";
 import type { AuditResult, OdAuditRequest } from "../src/types";
 
@@ -230,7 +231,12 @@ export function devBackendPlugin(): Plugin {
       server.middlewares.use(async (req, res, next) => {
         const url = req.url?.split("?")[0] || "";
 
-        if (!url.startsWith("/functions/v1/") && !url.startsWith("/api/od/") && !url.startsWith("/api/extract-sitemap")) {
+        if (
+          !url.startsWith("/functions/v1/") &&
+          !url.startsWith("/api/od/") &&
+          !url.startsWith("/api/extract-sitemap") &&
+          !url.startsWith("/api/extract-redirects")
+        ) {
           return next();
         }
 
@@ -547,6 +553,43 @@ export function devBackendPlugin(): Plugin {
             }
 
             const result = await extractSitemapUrls({ sitemapUrl, xml, maxUrls, maxSitemapLinks });
+            return sendJson(res, result.success ? 200 : 422, result);
+          }
+
+          // 2c. Extract Redirecting Internal Links
+          if (endpoint === "extract-redirects" || endpoint === "api/extract-redirects" || url.startsWith("/api/extract-redirects")) {
+            let targetUrl: string | undefined;
+            let pageUrls: string[] | undefined;
+            let mode: "crawl" | "single" | "batch" | undefined;
+            let maxPages: number | undefined;
+
+            if (req.method === "POST") {
+              const { data: body, error: parseError } = await parseJsonBody(req);
+              if (parseError) {
+                return sendJson(res, 400, { success: false, error: parseError });
+              }
+              targetUrl = (body.url || body.websiteUrl || body.targetUrl) as string | undefined;
+              if (Array.isArray(body.pageUrls)) {
+                pageUrls = body.pageUrls.map((u) => String(u));
+              }
+              if (body.mode === "crawl" || body.mode === "single" || body.mode === "batch") {
+                mode = body.mode;
+              }
+              if (typeof body.maxPages === "number") maxPages = body.maxPages;
+            } else {
+              const reqUrl = new URL(req.url || "/", "http://localhost");
+              targetUrl = reqUrl.searchParams.get("url") || undefined;
+              const m = reqUrl.searchParams.get("mode");
+              if (m === "crawl" || m === "single" || m === "batch") mode = m;
+              const mp = reqUrl.searchParams.get("maxPages");
+              if (mp) maxPages = parseInt(mp, 10);
+            }
+
+            if (!targetUrl && (!pageUrls || pageUrls.length === 0)) {
+              return sendJson(res, 400, { success: false, error: "Missing required parameter: url or pageUrls is required." });
+            }
+
+            const result = await extractRedirectingLinks({ url: targetUrl, pageUrls, mode, maxPages });
             return sendJson(res, result.success ? 200 : 422, result);
           }
 

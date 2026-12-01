@@ -255,7 +255,7 @@ export function ResultsView({
               pageUrl={url}
             />
             {result.internalLinkStatuses && result.internalLinkStatuses.length > 0 && (
-              <InternalLinkStatusPanel links={result.internalLinkStatuses} />
+              <InternalLinkStatusPanel links={result.internalLinkStatuses} pageUrl={url || result.url} />
             )}
           </div>
         )}

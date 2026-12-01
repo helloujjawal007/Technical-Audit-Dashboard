@@ -2,7 +2,7 @@ import { useState, useMemo } from "react";
 import { Download, ChevronDown, ChevronRight, Loader2, CheckCircle2, XCircle, AlertCircle, FileSpreadsheet, FileText, ExternalLink, Search, Pause, ListFilter, AlertTriangle, Link2, Zap, ChevronLeft, Wrench, Copy } from "lucide-react";
 import type { CrawlPageResult, AuditResult, CheckResult } from "@/types";
 import { scoreColor, CATEGORY_META, STATUS_META } from "@/types";
-import { generateCrawlCsv, downloadCsv, downloadExcel, generateIssueCsv, generateDuplicateMissingCsv } from "@/lib/csv";
+import { generateCrawlCsv, downloadCsv, downloadExcel, generateIssueCsv, generateDuplicateMissingCsv, generateRedirectedInternalLinksCsv, getRedirectedInternalLinks } from "@/lib/csv";
 import { ResultsView } from "@/components/ResultsView";
 import { ClientAuditReport } from "@/components/ClientAuditReport";
 import { CopyButton } from "@/components/CopyButton";
@@ -71,6 +71,7 @@ export function CrawlResultsView({
   const completed = useMemo(() => pages.filter((p) => p.status === "completed"), [pages]);
   const failed = useMemo(() => pages.filter((p) => p.status === "failed"), [pages]);
   const warnings = useMemo(() => completed.filter((p) => p.result && p.result.score < 80), [completed]);
+  const redirectedInternalLinks = useMemo(() => getRedirectedInternalLinks(pages), [pages]);
 
   // Cross-Page Duplicate Analysis
   const duplicatesAnalysis = useMemo(() => {
@@ -309,6 +310,8 @@ export function CrawlResultsView({
   };
 
   const handleExportCsv = () => downloadCsv(`seo-audit_${safeName}.csv`, generateCrawlCsv(pages));
+  const handleRedirectedLinksExport = () =>
+    downloadCsv(`redirected-internal-links_${safeName}.csv`, generateRedirectedInternalLinksCsv(pages));
   const handleExportExcel = () => downloadExcel(`seo-audit_${safeName}.xls`, getUrlExportRows());
   const handleIssueExportCsv = () => downloadCsv(`seo-issues_${safeName}.csv`, generateIssueCsv(getIssueExportRows()));
   const handleIssueExportExcel = () => downloadExcel(`seo-issues_${safeName}.xls`, getIssueExportRows());
@@ -374,6 +377,14 @@ export function CrawlResultsView({
               <span className={`font-bold ${scoreColor(avgScore).text}`}>{avgScore}</span>
             </div>
           )}
+          <button
+            onClick={handleRedirectedLinksExport}
+            disabled={redirectedInternalLinks.length === 0}
+            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-600 text-white text-sm font-medium hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm"
+          >
+            <Download className="w-4 h-4" />
+            Redirecting Links CSV ({redirectedInternalLinks.length})
+          </button>
           <button
             onClick={
               viewMode === "duplicates-missing"

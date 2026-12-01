@@ -2,7 +2,7 @@ import { LinkIcon, CheckCircle2, XCircle, AlertTriangle, ArrowRight } from "luci
 import { CopyButton } from "@/components/CopyButton";
 import type { InternalLinkStatus } from "@/types";
 
-export function InternalLinkStatusPanel({ links }: { links: InternalLinkStatus[] }) {
+export function InternalLinkStatusPanel({ links, pageUrl }: { links: InternalLinkStatus[]; pageUrl?: string }) {
   const safeLinks = links || [];
   if (safeLinks.length === 0) {
     return (
@@ -14,9 +14,11 @@ export function InternalLinkStatusPanel({ links }: { links: InternalLinkStatus[]
     );
   }
 
-  const ok = safeLinks.filter((l) => (l.status ?? 0) >= 200 && (l.status ?? 0) < 300);
-  const redirected = safeLinks.filter((l) => (l.status ?? 0) >= 300 && (l.status ?? 0) < 400);
+  const redirected = safeLinks.filter((l) => Boolean(l.redirect) || ((l.status ?? 0) >= 300 && (l.status ?? 0) < 400));
   const broken = safeLinks.filter((l) => (l.status ?? 0) === 0 || (l.status ?? 0) >= 400);
+  const ok = safeLinks.filter((l) =>
+    (l.status ?? 0) >= 200 && (l.status ?? 0) < 300 && !l.redirect
+  );
 
   return (
     <div className="space-y-4">
@@ -34,9 +36,9 @@ export function InternalLinkStatusPanel({ links }: { links: InternalLinkStatus[]
       <div className="space-y-2 max-h-96 overflow-y-auto">
         {links.map((link, i) => {
           const status = link.status ?? 0;
-          const isOk = status >= 200 && status < 300;
-          const isRedirect = status >= 300 && status < 400;
           const isBroken = status === 0 || status >= 400;
+          const isRedirect = !isBroken && (Boolean(link.redirect) || (status >= 300 && status < 400));
+          const isOk = !isBroken && !isRedirect && status >= 200 && status < 300;
 
           return (
             <div key={i} className="flex items-center gap-3 p-3 rounded-lg border border-slate-100 bg-white">
@@ -47,6 +49,9 @@ export function InternalLinkStatusPanel({ links }: { links: InternalLinkStatus[]
               <div className="flex-1 min-w-0">
                 <p className="text-sm text-slate-700 truncate">{link.text || "(no text)"}</p>
                 <p className="text-xs text-slate-400 truncate font-mono">{link.href}</p>
+                {isRedirect && pageUrl && (
+                  <p className="text-xs text-slate-500 truncate mt-1">Page: {pageUrl}</p>
+                )}
                 {link.redirect && (
                   <div className="flex items-center gap-1 mt-1">
                     <ArrowRight className="w-3 h-3 text-amber-500" />
