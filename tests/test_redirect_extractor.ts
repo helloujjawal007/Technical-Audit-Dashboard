@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import handler from "../api/extract-redirects";
-import { extractInternalLinksFromHtml } from "../server/redirectExtractor";
+import { extractInternalLinksFromHtml, getRootDomain } from "../server/redirectExtractor";
 
 function createTestServer() {
   return http.createServer((req, res) => {
@@ -39,13 +39,18 @@ async function runTests() {
   console.log("Starting Redirecting Internal Links Verification");
   console.log("=================================================");
 
-  // 1. HTML internal link extraction
-  console.log("Test 1: extractInternalLinksFromHtml resolves relative links and filters external/assets");
+  // 1. HTML internal + subdomain link extraction
+  console.log("Test 1: extractInternalLinksFromHtml resolves relative links, includes all subdomains, and filters external/assets");
+  assert.equal(getRootDomain("blog.example.com"), "example.com");
+  assert.equal(getRootDomain("app.bbc.co.uk"), "bbc.co.uk");
+
   const sampleHtml = `
     <html>
       <body>
         <a href="/old-pricing">Old Pricing</a>
         <a href="https://www.example.com/about#team">About Team</a>
+        <a href="https://blog.example.com/old-post">Blog Subdomain</a>
+        <a href="https://forms.example.com/w9">Forms Subdomain</a>
         <a href="https://external-site.com/partner">External Partner</a>
         <a href="mailto:hello@example.com">Email Us</a>
         <a href="/assets/logo.png">Logo</a>
@@ -53,12 +58,14 @@ async function runTests() {
       </body>
     </html>
   `;
-  const links = extractInternalLinksFromHtml(sampleHtml, "https://example.com/blog/post", "example.com");
-  assert.equal(links.length, 2, `Expected 2 unique internal links, got ${links.length}`);
+  const links = extractInternalLinksFromHtml(sampleHtml, "https://example.com/blog/post", "www.example.com");
+  assert.equal(links.length, 4, `Expected 4 unique internal/subdomain links, got ${links.length}`);
   assert.equal(links[0].url, "https://example.com/old-pricing");
   assert.equal(links[0].anchorText, "Old Pricing");
   assert.equal(links[1].url, "https://www.example.com/about");
-  console.log("✓ PASS: extractInternalLinksFromHtml works accurately");
+  assert.equal(links[2].url, "https://blog.example.com/old-post");
+  assert.equal(links[3].url, "https://forms.example.com/w9");
+  console.log("✓ PASS: extractInternalLinksFromHtml includes domain + all subdomains accurately");
 
   // 2. API route tests
   const server = createTestServer();

@@ -29,8 +29,28 @@ const BROWSER_HEADERS = {
   "Connection": "keep-alive",
 };
 
-function normalizeHostname(host: string): string {
-  return host.toLowerCase().replace(/^www\./, "");
+const TWO_PART_TLDS = new Set([
+  "co.uk", "org.uk", "ac.uk", "gov.uk",
+  "com.au", "net.au", "org.au", "edu.au",
+  "co.in", "net.in", "org.in", "firm.in",
+  "co.nz", "co.jp", "co.kr", "co.za",
+  "com.br", "com.mx", "com.sg", "com.hk",
+  "com.tr", "com.tw", "com.my", "com.ph",
+]);
+
+/**
+ * Extracts the registrable root domain so all subdomains (e.g. blog.example.com,
+ * app.example.com, www.example.com, example.com) are treated as part of the same site.
+ */
+export function getRootDomain(hostname: string): string {
+  const clean = hostname.toLowerCase().replace(/^www\./, "").replace(/\.+$/, "");
+  const parts = clean.split(".").filter(Boolean);
+  if (parts.length <= 2) return clean;
+  const lastTwo = `${parts[parts.length - 2]}.${parts[parts.length - 1]}`;
+  if (TWO_PART_TLDS.has(lastTwo) && parts.length >= 3) {
+    return `${parts[parts.length - 3]}.${lastTwo}`;
+  }
+  return lastTwo;
 }
 
 function normalizeUrlWithoutHash(rawUrl: string): string {
@@ -46,7 +66,9 @@ function normalizeUrlWithoutHash(rawUrl: string): string {
 function isSameSite(urlA: string, rootHost: string): boolean {
   try {
     const parsed = new URL(urlA);
-    return normalizeHostname(parsed.hostname) === normalizeHostname(rootHost);
+    const hostA = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+    const rootDomain = getRootDomain(rootHost);
+    return hostA === rootDomain || hostA.endsWith(`.${rootDomain}`);
   } catch {
     return false;
   }
@@ -131,8 +153,8 @@ async function probeRedirectStatus(targetUrl: string): Promise<RedirectProbeResu
       });
       res = headAttempt.response;
 
-      // Some servers block HEAD with 405 or 501; retry with GET
-      if (res.status === 405 || res.status === 501) {
+      // Some servers/WAFs block HEAD with 400, 403, 405, or 501; retry with GET
+      if (res.status === 400 || res.status === 403 || res.status === 405 || res.status === 501) {
         const getAttempt = await safeFetchWithSsrfCheck(currentUrl, {
           method: "GET",
           followRedirects: false,

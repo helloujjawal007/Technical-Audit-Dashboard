@@ -169,7 +169,7 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Finds internal links returning 301/302/307/308 redirects and shows the exact Page + Redirecting URL.
+              Finds internal &amp; subdomain links returning 301/302/307/308 redirects and shows the exact Page + Redirecting URL.
             </p>
           </div>
         </div>
