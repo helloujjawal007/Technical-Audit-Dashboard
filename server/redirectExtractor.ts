@@ -18,10 +18,11 @@ interface RedirectProbeResult {
   hops: number;
 }
 
-const DEFAULT_MAX_PAGES = 100;
-const HARD_MAX_PAGES = 5000;
+const DEFAULT_MAX_PAGES = 5000000;
+const HARD_MAX_PAGES = 5000000;
+const SITEMAP_MAX_DEPTH = 7;
 const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
-const SOFT_TIME_BUDGET_MS = IS_SERVERLESS ? 48000 : 10 * 60 * 1000; // 48s on Vercel, 10m on localhost
+const SOFT_TIME_BUDGET_MS = IS_SERVERLESS ? 48000 : 60 * 60 * 1000; // 48s on Vercel, 60m on localhost
 
 const BROWSER_HEADERS = {
   "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
@@ -290,7 +291,8 @@ export async function extractRedirectingLinks(
       const origin = `${parsedRoot.protocol}//${parsedRoot.host}`;
       const sitemapRes = await extractSitemapUrls({
         sitemapUrl: origin,
-        maxUrls: maxPages * 2,
+        maxUrls: maxPages,
+        maxDepth: SITEMAP_MAX_DEPTH,
       });
       if (sitemapRes.success && sitemapRes.urlStrings.length > 0) {
         for (const u of sitemapRes.urlStrings) {
@@ -359,7 +361,7 @@ export async function extractRedirectingLinks(
               try {
                 const linkParsed = new URL(item.url);
                 const linkHost = linkParsed.host.toLowerCase();
-                if (!discoveredSubdomains.has(linkHost) && discoveredSubdomains.size < 10) {
+                if (!discoveredSubdomains.has(linkHost)) {
                   discoveredSubdomains.add(linkHost);
                   newlyDiscoveredSubdomainOrigins.push(`${linkParsed.protocol}//${linkParsed.host}`);
                 }
@@ -367,7 +369,7 @@ export async function extractRedirectingLinks(
                 // ignore
               }
 
-              if (!queuedSet.has(item.url) && scannedPages.size + queue.length < maxPages * 2) {
+              if (!queuedSet.has(item.url) && scannedPages.size + queue.length < maxPages) {
                 queuedSet.add(item.url);
                 // Prioritize subdomain entrypoints so they aren't starved by root sitemap pages
                 if (new URL(item.url).host.toLowerCase() !== parsedRoot.host.toLowerCase()) {
@@ -384,17 +386,19 @@ export async function extractRedirectingLinks(
       })
     );
 
-    // Fetch sitemaps for any newly discovered subdomains (e.g. docs.signeasy.com)
+    // Fetch sitemaps for any newly discovered subdomains (e.g. docs.signeasy.com) up to 7 penetration
     if (mode === "crawl" && newlyDiscoveredSubdomainOrigins.length > 0 && scannedPages.size < maxPages) {
       await Promise.allSettled(
         newlyDiscoveredSubdomainOrigins.map(async (subOrigin) => {
           try {
             const subSitemap = await extractSitemapUrls({
               sitemapUrl: subOrigin,
-              maxUrls: Math.min(200, maxPages),
+              maxUrls: maxPages,
+              maxDepth: SITEMAP_MAX_DEPTH,
             });
             if (subSitemap.success && subSitemap.urlStrings.length > 0) {
-              for (const u of subSitemap.urlStrings.slice(0, 100)) {
+              for (const u of subSitemap.urlStrings) {
+                if (scannedPages.size + queue.length >= maxPages) break;
                 const norm = normalizeUrlWithoutHash(u);
                 if (!queuedSet.has(norm) && isSameSite(norm, rootHost)) {
                   queuedSet.add(norm);

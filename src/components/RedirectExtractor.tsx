@@ -25,7 +25,7 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
   const [mode, setMode] = useState<"crawl" | "single" | "batch">("crawl");
   const [targetUrl, setTargetUrl] = useState("");
   const [batchUrlsInput, setBatchUrlsInput] = useState("");
-  const [maxPages, setMaxPages] = useState<number>(100);
+  const [maxPages, setMaxPages] = useState<number>(5000000);
   const [statusFilter, setStatusFilter] = useState<"all" | "301" | "302" | "other">("all");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -174,7 +174,7 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Finds internal &amp; subdomain links returning 301/302/307/308 redirects and shows the exact Page + Redirecting URL.
+              Scans up to 7 sitemap penetration levels and up to 5,000,000 pages across the domain &amp; all subdomains to extract Page + Redirecting URL.
             </p>
           </div>
         </div>
@@ -238,14 +238,13 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
               onChange={(e) => setMaxPages(Number(e.target.value))}
               className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
             >
-              <option value={25}>25 pages</option>
-              <option value={50}>50 pages</option>
-              <option value={100}>100 pages</option>
-              <option value={250}>250 pages</option>
-              <option value={500}>500 pages</option>
-              <option value={1000}>1,000 pages</option>
-              <option value={2500}>2,500 pages</option>
+              <option value={5000000}>5,000,000 (5M - All)</option>
+              <option value={500000}>500,000 pages</option>
+              <option value={50000}>50,000 pages</option>
               <option value={5000}>5,000 pages</option>
+              <option value={1000}>1,000 pages</option>
+              <option value={500}>500 pages</option>
+              <option value={100}>100 pages</option>
             </select>
           </div>
         )}
