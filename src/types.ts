@@ -580,6 +580,7 @@ export interface RedirectExtractionResult {
   uniqueInternalLinksChecked: number;
   totalRedirectingLinks: number;
   entries: RedirectingLinkEntry[];
+  discoveredUrls?: string[];
   warnings?: string[];
   error?: string;
   durationMs: number;

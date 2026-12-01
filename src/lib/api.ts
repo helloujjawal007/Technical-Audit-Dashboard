@@ -11,6 +11,7 @@ export async function extractSitemapApi(params: {
   xml?: string;
   maxUrls?: number;
   maxSitemapLinks?: number;
+  maxDepth?: number;
 }): Promise<SitemapExtractionResult> {
   return await invokeEdgeFunction<SitemapExtractionResult>("extract-sitemap", {
     method: "POST",

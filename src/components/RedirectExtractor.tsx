@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
 import {
   ArrowRightLeft,
   Globe,
@@ -13,9 +13,10 @@ import {
   X,
   Play,
   Layers,
+  Square,
 } from "lucide-react";
-import { extractRedirectsApi } from "@/lib/api";
-import type { RedirectExtractionResult } from "@/types";
+import { extractRedirectsApi, extractSitemapApi } from "@/lib/api";
+import type { RedirectExtractionResult, RedirectingLinkEntry } from "@/types";
 
 interface RedirectExtractorProps {
   onAuditSinglePage?: (url: string) => void;
@@ -28,8 +29,10 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
   const [maxPages, setMaxPages] = useState<number>(5000000);
   const [statusFilter, setStatusFilter] = useState<"all" | "301" | "302" | "other">("all");
   const [loading, setLoading] = useState(false);
+  const [progressText, setProgressText] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<RedirectExtractionResult | null>(null);
+  const stopRef = useRef(false);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [copiedAll, setCopiedAll] = useState(false);
@@ -37,9 +40,15 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 50;
 
+  const handleStop = () => {
+    stopRef.current = true;
+    setProgressText("Stopping after current batch...");
+  };
+
   const handleExtract = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setError(null);
+    stopRef.current = false;
 
     if (mode !== "batch" && !targetUrl.trim()) {
       setError("Please enter a website or page URL.");
@@ -58,26 +67,190 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
 
     setLoading(true);
     setCurrentPage(1);
+    setProgressText("");
 
     try {
-      const data = await extractRedirectsApi({
-        url: mode !== "batch" ? targetUrl.trim() : parsedBatch[0],
-        pageUrls: mode === "batch" ? parsedBatch : undefined,
-        mode,
-        maxPages,
-      });
+      // Single Page mode: 1 direct request
+      if (mode === "single") {
+        setProgressText("Scanning page & probing internal links...");
+        const data = await extractRedirectsApi({
+          url: targetUrl.trim(),
+          mode: "single",
+          maxPages: 1,
+        });
+        if (!data.success) {
+          setError(data.error || "Failed to extract redirecting internal links.");
+          setResult(null);
+        } else {
+          setResult(data);
+        }
+        return;
+      }
 
-      if (!data.success) {
-        setError(data.error || "Failed to extract redirecting internal links.");
-        setResult(null);
+      // Multi-batch chunked execution (prevents Vercel 60s timeout on large sites)
+      const BATCH_CHUNK_SIZE = 75;
+      const normalizeForQueue = (raw: string) => {
+        const withProto = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+        try {
+          const u = new URL(withProto);
+          u.hash = "";
+          return u.href;
+        } catch {
+          return withProto.split("#")[0].trim();
+        }
+      };
+
+      const startNormalized =
+        mode === "batch" ? normalizeForQueue(parsedBatch[0]) : normalizeForQueue(targetUrl.trim());
+      const rootHost = new URL(startNormalized).host.toLowerCase();
+
+      const queue: string[] = [];
+      const queuedOrScanned = new Set<string>();
+      const discoveredSubdomainOrigins = new Set<string>([new URL(startNormalized).origin]);
+
+      const enqueueUrl = (u: string, front = false) => {
+        const norm = normalizeForQueue(u);
+        if (!norm || queuedOrScanned.has(norm)) return;
+        queuedOrScanned.add(norm);
+        if (front) queue.unshift(norm);
+        else queue.push(norm);
+      };
+
+      if (mode === "batch") {
+        for (const u of parsedBatch.slice(0, maxPages)) {
+          enqueueUrl(u);
+        }
       } else {
-        setResult(data);
+        // Seed crawl queue from root sitemap (7-level penetration, up to 5M URLs)
+        setProgressText("Discovering sitemap URLs (up to 7 levels deep)...");
+        enqueueUrl(startNormalized);
+        try {
+          const origin = new URL(startNormalized).origin;
+          const sitemapRes = await extractSitemapApi({
+            sitemapUrl: origin,
+            maxUrls: maxPages,
+            maxDepth: 7,
+          });
+          if (sitemapRes.success && sitemapRes.urlStrings.length > 0) {
+            for (const u of sitemapRes.urlStrings) {
+              if (queuedOrScanned.size >= maxPages) break;
+              enqueueUrl(u);
+            }
+          }
+        } catch {
+          // Proceed with homepage BFS if sitemap is missing
+        }
+      }
+
+      const mergedEntries: RedirectingLinkEntry[] = [];
+      const seenPairs = new Set<string>();
+      const checkedLinksSet = new Set<string>();
+      let totalPagesScanned = 0;
+      let totalDurationMs = 0;
+      const allWarnings: string[] = [];
+
+      while (queue.length > 0 && totalPagesScanned < maxPages && !stopRef.current) {
+        const remainingAllowance = maxPages - totalPagesScanned;
+        const chunk = queue.splice(0, Math.min(BATCH_CHUNK_SIZE, remainingAllowance));
+
+        setProgressText(
+          `Scanning ${totalPagesScanned + chunk.length} pages (${queue.length} queued, ${mergedEntries.length} redirects found)...`
+        );
+
+        const batchRes = await extractRedirectsApi({
+          url: startNormalized,
+          pageUrls: chunk,
+          mode: "batch",
+          maxPages: chunk.length,
+        });
+
+        if (!batchRes.success) {
+          if (totalPagesScanned === 0) {
+            setError(batchRes.error || "Failed to extract redirecting internal links.");
+            setResult(null);
+            return;
+          }
+          allWarnings.push(batchRes.error || "A batch failed during scan.");
+          continue;
+        }
+
+        totalPagesScanned += batchRes.pagesScanned;
+        totalDurationMs += batchRes.durationMs;
+
+        for (const e of batchRes.entries) {
+          const pairKey = `${e.pageUrl}|||${e.redirectingUrl}`;
+          if (!seenPairs.has(pairKey)) {
+            seenPairs.add(pairKey);
+            mergedEntries.push(e);
+          }
+        }
+
+        // Track unique checked links & enqueue newly discovered internal/subdomain URLs in crawl mode
+        const newSubOrigins: string[] = [];
+        if (batchRes.discoveredUrls) {
+          for (const dUrl of batchRes.discoveredUrls) {
+            checkedLinksSet.add(dUrl);
+            if (mode === "crawl" && queuedOrScanned.size < maxPages) {
+              try {
+                const parsed = new URL(dUrl);
+                const host = parsed.host.toLowerCase();
+                if (!discoveredSubdomainOrigins.has(parsed.origin)) {
+                  discoveredSubdomainOrigins.add(parsed.origin);
+                  newSubOrigins.push(parsed.origin);
+                }
+                enqueueUrl(dUrl, host !== rootHost);
+              } catch {
+                // ignore invalid URL
+              }
+            }
+          }
+        }
+
+        // Fetch sitemaps for any newly discovered subdomains (e.g. docs.signeasy.com)
+        if (mode === "crawl" && newSubOrigins.length > 0 && queuedOrScanned.size < maxPages) {
+          await Promise.allSettled(
+            newSubOrigins.map(async (subOrigin) => {
+              try {
+                const subRes = await extractSitemapApi({
+                  sitemapUrl: subOrigin,
+                  maxUrls: maxPages - queuedOrScanned.size,
+                  maxDepth: 7,
+                });
+                if (subRes.success && subRes.urlStrings.length > 0) {
+                  for (const u of subRes.urlStrings) {
+                    if (queuedOrScanned.size >= maxPages) break;
+                    enqueueUrl(u, true);
+                  }
+                }
+              } catch {
+                // ignore
+              }
+            })
+          );
+        }
+
+        setResult({
+          success: true,
+          targetUrl: startNormalized,
+          mode,
+          pagesScanned: totalPagesScanned,
+          uniqueInternalLinksChecked: Math.max(checkedLinksSet.size, batchRes.uniqueInternalLinksChecked),
+          totalRedirectingLinks: mergedEntries.length,
+          entries: [...mergedEntries],
+          warnings: allWarnings.length > 0 ? [...allWarnings] : undefined,
+          durationMs: totalDurationMs,
+        });
+      }
+
+      if (stopRef.current) {
+        allWarnings.push(`Scan stopped by user at ${totalPagesScanned} pages.`);
+        setResult((prev) => (prev ? { ...prev, warnings: [...allWarnings] } : prev));
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to extract redirecting internal links.");
-      setResult(null);
     } finally {
       setLoading(false);
+      setProgressText("");
     }
   };
 
@@ -314,7 +487,7 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
             {loading ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Scanning Pages &amp; Probing Links...</span>
+                <span>{progressText || "Scanning Pages & Probing Links..."}</span>
               </>
             ) : (
               <>
@@ -323,6 +496,17 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
               </>
             )}
           </button>
+
+          {loading && mode !== "single" && (
+            <button
+              type="button"
+              onClick={handleStop}
+              className="inline-flex items-center gap-1.5 px-4 py-3 rounded-2xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition active:scale-95"
+            >
+              <Square className="w-3.5 h-3.5 fill-current" />
+              <span>Stop Scan</span>
+            </button>
+          )}
 
           {result && (
             <button

@@ -467,6 +467,7 @@ export async function extractRedirectingLinks(
     uniqueInternalLinksChecked: probeCache.size,
     totalRedirectingLinks: entries.length,
     entries,
+    discoveredUrls: linkList,
     warnings: warnings.length > 0 ? warnings : undefined,
     durationMs: Date.now() - startTime,
   };
