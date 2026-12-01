@@ -18,9 +18,10 @@ interface RedirectProbeResult {
   hops: number;
 }
 
-const DEFAULT_MAX_PAGES = 50;
-const HARD_MAX_PAGES = 200;
-const SOFT_TIME_BUDGET_MS = 45000;
+const DEFAULT_MAX_PAGES = 100;
+const HARD_MAX_PAGES = 5000;
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const SOFT_TIME_BUDGET_MS = IS_SERVERLESS ? 48000 : 10 * 60 * 1000; // 48s on Vercel, 10m on localhost
 
 const BROWSER_HEADERS = {
   "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
@@ -306,20 +307,24 @@ export async function extractRedirectingLinks(
   }
 
   // 2. Fetch pages and collect (pageUrl, internalLink, anchorText)
+  // Also discover subdomain sitemaps dynamically when links to subdomains (e.g. docs.example.com) are seen
   const pageLinkOccurrences: Array<{ pageUrl: string; linkUrl: string; anchorText: string }> = [];
   const uniqueInternalLinks = new Set<string>();
   const scannedPages = new Set<string>();
   const queue = [...pagesToScan];
   const queuedSet = new Set<string>(pagesToScan);
+  const discoveredSubdomains = new Set<string>([parsedRoot.host.toLowerCase()]);
 
-  const pageBatchSize = 6;
+  const pageBatchSize = 10;
   while (queue.length > 0 && scannedPages.size < maxPages) {
-    if (Date.now() - startTime > SOFT_TIME_BUDGET_MS * 0.55) {
+    if (Date.now() - startTime > SOFT_TIME_BUDGET_MS * 0.6) {
       warnings.push(`Stopped scanning additional pages at ${scannedPages.size} pages to stay within execution budget.`);
       break;
     }
 
     const batch = queue.splice(0, Math.min(pageBatchSize, maxPages - scannedPages.size));
+    const newlyDiscoveredSubdomainOrigins: string[] = [];
+
     await Promise.allSettled(
       batch.map(async (pageUrl) => {
         if (scannedPages.has(pageUrl)) return;
@@ -350,10 +355,27 @@ export async function extractRedirectingLinks(
             });
             uniqueInternalLinks.add(item.url);
 
-            // In crawl mode, if sitemap didn't give enough pages, enqueue discovered internal pages
-            if (mode === "crawl" && scannedPages.size + queue.length < maxPages && !queuedSet.has(item.url)) {
-              queuedSet.add(item.url);
-              queue.push(item.url);
+            if (mode === "crawl") {
+              try {
+                const linkParsed = new URL(item.url);
+                const linkHost = linkParsed.host.toLowerCase();
+                if (!discoveredSubdomains.has(linkHost) && discoveredSubdomains.size < 10) {
+                  discoveredSubdomains.add(linkHost);
+                  newlyDiscoveredSubdomainOrigins.push(`${linkParsed.protocol}//${linkParsed.host}`);
+                }
+              } catch {
+                // ignore
+              }
+
+              if (!queuedSet.has(item.url) && scannedPages.size + queue.length < maxPages * 2) {
+                queuedSet.add(item.url);
+                // Prioritize subdomain entrypoints so they aren't starved by root sitemap pages
+                if (new URL(item.url).host.toLowerCase() !== parsedRoot.host.toLowerCase()) {
+                  queue.unshift(item.url);
+                } else {
+                  queue.push(item.url);
+                }
+              }
             }
           }
         } catch {
@@ -361,12 +383,37 @@ export async function extractRedirectingLinks(
         }
       })
     );
+
+    // Fetch sitemaps for any newly discovered subdomains (e.g. docs.signeasy.com)
+    if (mode === "crawl" && newlyDiscoveredSubdomainOrigins.length > 0 && scannedPages.size < maxPages) {
+      await Promise.allSettled(
+        newlyDiscoveredSubdomainOrigins.map(async (subOrigin) => {
+          try {
+            const subSitemap = await extractSitemapUrls({
+              sitemapUrl: subOrigin,
+              maxUrls: Math.min(200, maxPages),
+            });
+            if (subSitemap.success && subSitemap.urlStrings.length > 0) {
+              for (const u of subSitemap.urlStrings.slice(0, 100)) {
+                const norm = normalizeUrlWithoutHash(u);
+                if (!queuedSet.has(norm) && isSameSite(norm, rootHost)) {
+                  queuedSet.add(norm);
+                  queue.unshift(norm);
+                }
+              }
+            }
+          } catch {
+            // ignore
+          }
+        })
+      );
+    }
   }
 
   // 3. Probe each unique internal link for 3xx redirects
   const probeCache = new Map<string, RedirectProbeResult>();
   const linkList = Array.from(uniqueInternalLinks);
-  const probeBatchSize = 15;
+  const probeBatchSize = 25;
 
   for (let i = 0; i < linkList.length; i += probeBatchSize) {
     if (Date.now() - startTime > SOFT_TIME_BUDGET_MS) {

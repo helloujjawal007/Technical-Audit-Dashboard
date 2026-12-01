@@ -25,7 +25,8 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
   const [mode, setMode] = useState<"crawl" | "single" | "batch">("crawl");
   const [targetUrl, setTargetUrl] = useState("");
   const [batchUrlsInput, setBatchUrlsInput] = useState("");
-  const [maxPages, setMaxPages] = useState<number>(50);
+  const [maxPages, setMaxPages] = useState<number>(100);
+  const [statusFilter, setStatusFilter] = useState<"all" | "301" | "302" | "other">("all");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<RedirectExtractionResult | null>(null);
@@ -83,16 +84,20 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
   const filteredEntries = useMemo(() => {
     if (!result?.entries) return [];
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return result.entries;
-    return result.entries.filter(
-      (entry) =>
+    return result.entries.filter((entry) => {
+      if (statusFilter === "301" && entry.statusCode !== 301) return false;
+      if (statusFilter === "302" && entry.statusCode !== 302) return false;
+      if (statusFilter === "other" && (entry.statusCode === 301 || entry.statusCode === 302)) return false;
+      if (!q) return true;
+      return (
         entry.pageUrl.toLowerCase().includes(q) ||
         entry.redirectingUrl.toLowerCase().includes(q) ||
         entry.redirectTarget.toLowerCase().includes(q) ||
         String(entry.statusCode).includes(q) ||
         (entry.anchorText && entry.anchorText.toLowerCase().includes(q))
-    );
-  }, [result, searchQuery]);
+      );
+    });
+  }, [result, searchQuery, statusFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredEntries.length / pageSize));
   const paginatedEntries = useMemo(() => {
@@ -236,7 +241,11 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
               <option value={25}>25 pages</option>
               <option value={50}>50 pages</option>
               <option value={100}>100 pages</option>
-              <option value={200}>200 pages</option>
+              <option value={250}>250 pages</option>
+              <option value={500}>500 pages</option>
+              <option value={1000}>1,000 pages</option>
+              <option value={2500}>2,500 pages</option>
+              <option value={5000}>5,000 pages</option>
             </select>
           </div>
         )}
@@ -401,20 +410,41 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
             </div>
           )}
 
-          {/* Search bar */}
+          {/* Search bar + Status filter */}
           {result.entries.length > 0 && (
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setCurrentPage(1);
-                }}
-                placeholder="Filter by page URL, redirecting URL, status (301/302), or destination..."
-                className="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
-              />
+            <div className="flex items-center gap-3 flex-wrap">
+              <div className="relative flex-1 min-w-[220px]">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  placeholder="Filter by page URL, redirecting URL, status (301/302), or destination..."
+                  className="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                />
+              </div>
+              <div className="inline-flex p-0.5 bg-slate-100 rounded-xl border border-slate-200 text-[11px] font-bold">
+                {(["all", "301", "302", "other"] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter(f);
+                      setCurrentPage(1);
+                    }}
+                    className={`px-2.5 py-1.5 rounded-lg transition ${
+                      statusFilter === f
+                        ? "bg-white text-slate-800 shadow-xs"
+                        : "text-slate-500 hover:text-slate-800"
+                    }`}
+                  >
+                    {f === "all" ? "All Status" : f === "other" ? "307/308" : f}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
