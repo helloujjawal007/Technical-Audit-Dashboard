@@ -346,9 +346,6 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
                 3xx Finder
               </span>
             </div>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Scans up to 7 sitemap penetration levels and up to 5,000,000 pages across the domain &amp; all subdomains to extract Page + Redirecting URL.
-            </p>
           </div>
         </div>
       </div>
