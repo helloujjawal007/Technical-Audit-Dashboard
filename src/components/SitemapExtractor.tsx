@@ -47,6 +47,7 @@ export function SitemapExtractor({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedUrls, setSelectedUrls] = useState<Set<string>>(new Set());
   const [filterMode, setFilterMode] = useState<"all" | "selected" | "with-date">("all");
+  const [sourceFilter, setSourceFilter] = useState<string>("all");
   const [showSitemapList, setShowSitemapList] = useState(false);
 
   // Pagination state
@@ -87,6 +88,7 @@ export function SitemapExtractor({
 
       setResult(res);
       setSelectedUrls(new Set(res.urlStrings));
+      setSourceFilter("all");
       setCurrentPage(1);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Error extracting sitemap.";
@@ -97,10 +99,23 @@ export function SitemapExtractor({
     }
   };
 
+  const uniqueSources = useMemo(() => {
+    if (!result?.urls) return [];
+    const set = new Set<string>();
+    for (const u of result.urls) {
+      if (u.sitemapSource) set.add(u.sitemapSource);
+    }
+    return Array.from(set);
+  }, [result?.urls]);
+
   // Filtered URLs list
   const filteredUrls = useMemo(() => {
     if (!result?.urls) return [];
     let list = result.urls;
+
+    if (sourceFilter !== "all") {
+      list = list.filter((u) => u.sitemapSource === sourceFilter);
+    }
 
     if (filterMode === "selected") {
       list = list.filter((u) => selectedUrls.has(u.loc));
@@ -114,7 +129,7 @@ export function SitemapExtractor({
     }
 
     return list;
-  }, [result?.urls, filterMode, selectedUrls, searchQuery]);
+  }, [result?.urls, sourceFilter, filterMode, selectedUrls, searchQuery]);
 
   // Paginated list
   const totalPages = Math.max(1, Math.ceil(filteredUrls.length / pageSize));
@@ -136,11 +151,22 @@ export function SitemapExtractor({
     });
   };
 
+  const allFilteredSelected =
+    filteredUrls.length > 0 && filteredUrls.every((u) => selectedUrls.has(u.loc));
+
   const toggleSelectAll = () => {
-    if (selectedUrls.size === filteredUrls.length && filteredUrls.length > 0) {
-      setSelectedUrls(new Set());
+    if (allFilteredSelected) {
+      setSelectedUrls((prev) => {
+        const next = new Set(prev);
+        for (const u of filteredUrls) next.delete(u.loc);
+        return next;
+      });
     } else {
-      setSelectedUrls(new Set(filteredUrls.map((u) => u.loc)));
+      setSelectedUrls((prev) => {
+        const next = new Set(prev);
+        for (const u of filteredUrls) next.add(u.loc);
+        return next;
+      });
     }
   };
 
@@ -174,23 +200,31 @@ export function SitemapExtractor({
     URL.revokeObjectURL(blobUrl);
   };
 
-  // Export CSV
+  // Export CSV (with formula-injection protection & UTF-8 BOM)
   const handleExportCsv = () => {
     const list = selectedUrls.size > 0
       ? (result?.urls || []).filter((u) => selectedUrls.has(u.loc))
       : result?.urls || [];
     if (!list.length) return;
 
+    const escapeCsvCell = (raw: string | null | undefined) => {
+      let s = String(raw ?? "");
+      if (/^[=+\-@\t\r]/.test(s)) {
+        s = `'${s}`;
+      }
+      return `"${s.replace(/"/g, '""')}"`;
+    };
+
     const headers = ["URL", "Last Modified", "Change Frequency", "Priority", "Source Sitemap"];
     const rows = list.map((u) => [
-      `"${(u.loc || "").replace(/"/g, '""')}"`,
-      `"${(u.lastmod || "").replace(/"/g, '""')}"`,
-      `"${(u.changefreq || "").replace(/"/g, '""')}"`,
-      `"${(u.priority || "").replace(/"/g, '""')}"`,
-      `"${(u.sitemapSource || "").replace(/"/g, '""')}"`,
+      escapeCsvCell(u.loc),
+      escapeCsvCell(u.lastmod),
+      escapeCsvCell(u.changefreq),
+      escapeCsvCell(u.priority),
+      escapeCsvCell(u.sitemapSource),
     ]);
 
-    const csvContent = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const csvContent = "\uFEFF" + [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8" });
     const blobUrl = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -226,9 +260,6 @@ export function SitemapExtractor({
                 XML Tool
               </span>
             </div>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Crawls strictly the provided sitemap URL and all nested child sitemaps (extracting up to 5,000,000 page URLs).
-            </p>
           </div>
         </div>
 
@@ -503,7 +534,10 @@ export function SitemapExtractor({
               {searchQuery && (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery("")}
+                  onClick={() => {
+                    setSearchQuery("");
+                    setCurrentPage(1);
+                  }}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -551,6 +585,25 @@ export function SitemapExtractor({
                 </button>
               </div>
 
+              {uniqueSources.length > 1 && (
+                <select
+                  value={sourceFilter}
+                  onChange={(e) => {
+                    setSourceFilter(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="max-w-[200px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500/20 truncate"
+                  title="Filter by source sitemap"
+                >
+                  <option value="all">All Sitemaps ({uniqueSources.length})</option>
+                  {uniqueSources.map((src) => (
+                    <option key={src} value={src}>
+                      {src.replace(/^https?:\/\//, "")}
+                    </option>
+                  ))}
+                </select>
+              )}
+
               {/* Page size dropdown */}
               <select
                 value={pageSize}
@@ -579,7 +632,7 @@ export function SitemapExtractor({
                     <th className="py-2.5 px-3 w-10 text-center">
                       <input
                         type="checkbox"
-                        checked={selectedUrls.size === filteredUrls.length && filteredUrls.length > 0}
+                        checked={allFilteredSelected}
                         onChange={toggleSelectAll}
                         className="w-3.5 h-3.5 rounded text-teal-600 focus:ring-teal-500 border-slate-300"
                       />

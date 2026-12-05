@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import handler from "../api/extract-redirects";
-import { extractInternalLinksFromHtml, getRootDomain } from "../server/redirectExtractor";
+import {
+  extractInternalLinksFromHtml,
+  extractRedirectingLinks,
+  getRootDomain,
+} from "../server/redirectExtractor";
 
 function createTestServer() {
   return http.createServer((req, res) => {
@@ -67,6 +71,38 @@ async function runTests() {
   assert.equal(links[3].url, "https://forms.example.com/w9");
   console.log("✓ PASS: extractInternalLinksFromHtml includes domain + all subdomains accurately");
 
+  // 1b. Enterprise: <base href> resolution & expanded international TLDs
+  console.log("Test 1b: <base href> resolution and international two-part TLDs");
+  assert.equal(getRootDomain("shop.example.co.il"), "example.co.il");
+  assert.equal(getRootDomain("portal.uni.ac.za"), "uni.ac.za");
+  assert.equal(getRootDomain("docs.gov.in"), "docs.gov.in");
+
+  const baseHtml = `
+    <html>
+      <head><base href="https://example.com/v2/"></head>
+      <body>
+        <a href="pricing">V2 Pricing</a>
+        <a href="/root-path">Root Path</a>
+      </body>
+    </html>
+  `;
+  const baseLinks = extractInternalLinksFromHtml(baseHtml, "https://example.com/old/page", "example.com");
+  assert.equal(baseLinks.length, 2);
+  assert.equal(baseLinks[0].url, "https://example.com/v2/pricing");
+  assert.equal(baseLinks[1].url, "https://example.com/root-path");
+  console.log("✓ PASS: <base href> and international TLDs handled accurately");
+
+  // 1c. Enterprise: Unreachable / SSRF-blocked target returns success:false with error
+  console.log("Test 1c: SSRF-blocked / unreachable target returns success:false instead of silent empty success");
+  const blockedRes = await extractRedirectingLinks({
+    url: "http://127.0.0.1:9999/test",
+    mode: "single",
+  });
+  assert.equal(blockedRes.success, false);
+  assert.ok(blockedRes.error && blockedRes.error.length > 0, "Expected descriptive error message");
+  assert.equal(blockedRes.pagesScanned, 0);
+  console.log("✓ PASS: Failed/blocked target reports explicit error and 0 pagesScanned");
+
   // 2. API route tests
   const server = createTestServer();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -83,6 +119,16 @@ async function runTests() {
     assert.equal(emptyRes.status, 400);
     assert.equal(emptyRes.data.success, false);
     console.log("✓ PASS: Missing url returns 400 Bad Request");
+
+    console.log("Test 4: SSRF-blocked URL returns 422 with error");
+    const ssrfRes = await makeRequest(server, {
+      method: "POST",
+      body: { url: "http://169.254.169.254/latest/meta-data/", mode: "single" },
+    });
+    assert.equal(ssrfRes.status, 422);
+    assert.equal(ssrfRes.data.success, false);
+    assert.ok(typeof ssrfRes.data.error === "string" && ssrfRes.data.error.length > 0);
+    console.log("✓ PASS: SSRF-blocked URL returns 422 with descriptive error");
   } finally {
     server.close();
   }

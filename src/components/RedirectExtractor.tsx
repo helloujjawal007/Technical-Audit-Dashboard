@@ -27,7 +27,7 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
   const [targetUrl, setTargetUrl] = useState("");
   const [batchUrlsInput, setBatchUrlsInput] = useState("");
   const [maxPages, setMaxPages] = useState<number>(5000000);
-  const [statusFilter, setStatusFilter] = useState<"all" | "301" | "302" | "other">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "301" | "302" | "other" | "chains" | "loops">("all");
   const [loading, setLoading] = useState(false);
   const [progressText, setProgressText] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
@@ -236,6 +236,8 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
           pagesScanned: totalPagesScanned,
           uniqueInternalLinksChecked: Math.max(checkedLinksSet.size, batchRes.uniqueInternalLinksChecked),
           totalRedirectingLinks: mergedEntries.length,
+          redirectChainsCount: mergedEntries.filter((e) => e.hops >= 2).length,
+          redirectLoopsCount: mergedEntries.filter((e) => e.isLoop).length,
           entries: [...mergedEntries],
           warnings: allWarnings.length > 0 ? [...allWarnings] : undefined,
           durationMs: totalDurationMs,
@@ -261,11 +263,14 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
       if (statusFilter === "301" && entry.statusCode !== 301) return false;
       if (statusFilter === "302" && entry.statusCode !== 302) return false;
       if (statusFilter === "other" && (entry.statusCode === 301 || entry.statusCode === 302)) return false;
+      if (statusFilter === "chains" && entry.hops < 2) return false;
+      if (statusFilter === "loops" && !entry.isLoop) return false;
       if (!q) return true;
       return (
         entry.pageUrl.toLowerCase().includes(q) ||
         entry.redirectingUrl.toLowerCase().includes(q) ||
         entry.redirectTarget.toLowerCase().includes(q) ||
+        entry.finalUrl.toLowerCase().includes(q) ||
         String(entry.statusCode).includes(q) ||
         (entry.anchorText && entry.anchorText.toLowerCase().includes(q))
       );
@@ -296,9 +301,22 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
 
   const handleExportCsv = () => {
     if (filteredEntries.length === 0) return;
-    const headers = ["Page", "Redirecting URL", "Status", "Redirects To", "Final URL", "Hops", "Anchor Text"];
-    const escapeCsv = (val: string | number | undefined) => {
-      const s = String(val ?? "");
+    const headers = [
+      "Page",
+      "Redirecting URL",
+      "Status",
+      "Redirects To",
+      "Final URL",
+      "Hops",
+      "Is Loop",
+      "Redirect Chain",
+      "Anchor Text",
+    ];
+    const escapeCsv = (val: string | number | boolean | undefined) => {
+      let s = String(val ?? "");
+      if (/^[=+\-@\t\r]/.test(s)) {
+        s = `'${s}`;
+      }
       if (s.includes(",") || s.includes('"') || s.includes("\n")) {
         return `"${s.replace(/"/g, '""')}"`;
       }
@@ -313,11 +331,13 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
         escapeCsv(e.redirectTarget),
         escapeCsv(e.finalUrl),
         escapeCsv(e.hops),
+        escapeCsv(Boolean(e.isLoop)),
+        escapeCsv(e.chain ? e.chain.map((h) => `${h.statusCode}:${h.url}`).join(" -> ") : ""),
         escapeCsv(e.anchorText || ""),
       ].join(",")
     );
 
-    const csv = [headers.join(","), ...rows].join("\n");
+    const csv = "\uFEFF" + [headers.join(","), ...rows].join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -545,6 +565,18 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
                 {result.uniqueInternalLinksChecked} Unique Links Checked
               </span>
 
+              {(result.redirectChainsCount ?? 0) > 0 && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-100 text-orange-800 text-xs font-bold border border-orange-200/70">
+                  {result.redirectChainsCount} Chain{result.redirectChainsCount === 1 ? "" : "s"} (2+ hops)
+                </span>
+              )}
+
+              {(result.redirectLoopsCount ?? 0) > 0 && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-100 text-rose-800 text-xs font-bold border border-rose-200/70">
+                  {result.redirectLoopsCount} Loop{result.redirectLoopsCount === 1 ? "" : "s"}
+                </span>
+              )}
+
               <span className="text-[11px] text-slate-400 font-medium">
                 {result.durationMs >= 60000
                   ? `${Math.floor(result.durationMs / 60000)}m ${Math.round((result.durationMs % 60000) / 1000)}s`
@@ -608,8 +640,8 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
                   className="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
                 />
               </div>
-              <div className="inline-flex p-0.5 bg-slate-100 rounded-xl border border-slate-200 text-[11px] font-bold">
-                {(["all", "301", "302", "other"] as const).map((f) => (
+              <div className="inline-flex p-0.5 bg-slate-100 rounded-xl border border-slate-200 text-[11px] font-bold flex-wrap">
+                {(["all", "301", "302", "other", "chains", "loops"] as const).map((f) => (
                   <button
                     key={f}
                     type="button"
@@ -623,7 +655,15 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
                         : "text-slate-500 hover:text-slate-800"
                     }`}
                   >
-                    {f === "all" ? "All Status" : f === "other" ? "307/308" : f}
+                    {f === "all"
+                      ? "All Status"
+                      : f === "other"
+                        ? "307/308"
+                        : f === "chains"
+                          ? "Chains (2+)"
+                          : f === "loops"
+                            ? "Loops"
+                            : f}
                   </button>
                 ))}
               </div>
@@ -690,19 +730,33 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
                               )}
                             </td>
                             <td className="py-2.5 px-3 whitespace-nowrap">
-                              <span
-                                className={`inline-flex items-center px-2 py-0.5 rounded-md font-bold text-[10px] ${
-                                  entry.statusCode === 301 || entry.statusCode === 308
-                                    ? "bg-amber-100 text-amber-800"
-                                    : "bg-orange-100 text-orange-800"
-                                }`}
-                              >
-                                {entry.statusCode}
-                                {entry.hops > 1 ? ` (${entry.hops} hops)` : ""}
-                              </span>
+                              <div className="flex items-center gap-1 flex-wrap">
+                                <span
+                                  className={`inline-flex items-center px-2 py-0.5 rounded-md font-bold text-[10px] ${
+                                    entry.isLoop
+                                      ? "bg-rose-100 text-rose-800"
+                                      : entry.statusCode === 301 || entry.statusCode === 308
+                                        ? "bg-amber-100 text-amber-800"
+                                        : "bg-orange-100 text-orange-800"
+                                  }`}
+                                >
+                                  {entry.statusCode}
+                                  {entry.hops > 1 ? ` (${entry.hops} hops)` : ""}
+                                </span>
+                                {entry.isLoop && (
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold text-[9px] uppercase tracking-wider">
+                                    Loop
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="py-2.5 px-3 font-mono text-[11px] text-slate-500 break-all max-w-[220px]">
-                              {entry.redirectTarget}
+                              <div>{entry.redirectTarget}</div>
+                              {entry.hops > 1 && entry.finalUrl && entry.finalUrl !== entry.redirectTarget && (
+                                <div className="text-[10px] text-slate-400 mt-0.5">
+                                  Final: <span className="text-slate-600">{entry.finalUrl}</span>
+                                </div>
+                              )}
                             </td>
                             <td className="py-2.5 px-3 text-right whitespace-nowrap">
                               <div className="flex items-center justify-end gap-1.5">

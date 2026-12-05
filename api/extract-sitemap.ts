@@ -11,13 +11,25 @@ import { extractSitemapUrls } from "../server/sitemapExtractor.js";
 
 export const maxDuration = 60;
 
+const MAX_BODY_BYTES = 10 * 1024 * 1024; // 10 MB cap for raw XML payloads
+
 function parseJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve) => {
     let data = "";
-    req.on("data", (chunk) => {
+    let size = 0;
+    let aborted = false;
+    req.on("data", (chunk: Buffer | string) => {
+      if (aborted) return;
+      size += typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        aborted = true;
+        resolve({});
+        return;
+      }
       data += chunk;
     });
     req.on("end", () => {
+      if (aborted) return;
       try {
         resolve(data ? JSON.parse(data) : {});
       } catch {
@@ -62,11 +74,20 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       const reqUrl = new URL(req.url || "/", "http://localhost");
       sitemapUrl = reqUrl.searchParams.get("sitemapUrl") || reqUrl.searchParams.get("url") || undefined;
       const m = reqUrl.searchParams.get("maxUrls");
-      if (m) maxUrls = parseInt(m, 10);
+      if (m) {
+        const parsed = parseInt(m, 10);
+        if (Number.isFinite(parsed) && parsed > 0) maxUrls = parsed;
+      }
       const l = reqUrl.searchParams.get("maxSitemapLinks");
-      if (l) maxSitemapLinks = parseInt(l, 10);
+      if (l) {
+        const parsed = parseInt(l, 10);
+        if (Number.isFinite(parsed) && parsed > 0) maxSitemapLinks = parsed;
+      }
       const d = reqUrl.searchParams.get("maxDepth");
-      if (d) maxDepth = parseInt(d, 10);
+      if (d) {
+        const parsed = parseInt(d, 10);
+        if (Number.isFinite(parsed) && parsed > 0) maxDepth = parsed;
+      }
     }
 
     if (!sitemapUrl && !xml) {

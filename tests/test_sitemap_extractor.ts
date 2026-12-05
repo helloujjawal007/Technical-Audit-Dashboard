@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import http from "node:http";
+import zlib from "node:zlib";
 import handler from "../api/extract-sitemap";
 import {
   cleanXmlString,
+  decompressIfGzipped,
+  normalizeSitemapUrlKey,
   isSitemapIndex,
   isXmlContent,
   parseUrlsetXml,
   parseSitemapIndexXml,
+  parseRssOrAtomXml,
   parseTextSitemap,
   extractSitemapUrls,
   DEFAULT_MAX_SITEMAP_URLS,
@@ -193,6 +197,57 @@ async function runTests() {
   // Root index (1) + all 12 sibling child sitemaps = 13 checked
   assert.equal(indexExtraction.sitemapsChecked.length, 13, `Expected 13 sitemaps checked (1 root + 12 children), got ${indexExtraction.sitemapsChecked.length}`);
   console.log("✓ PASS: Sitemap Index discovers all sibling child sitemaps (7 = penetration depth)");
+
+  // 6c. Enterprise: maxSitemapLinks cap
+  console.log("Test 6c: maxSitemapLinks caps child sitemap traversal");
+  const cappedIndex = await extractSitemapUrls({
+    xml: twelveChildIndex,
+    sitemapUrl: "https://example.com/sitemap_index.xml",
+    maxSitemapLinks: 4,
+  });
+  assert.equal(cappedIndex.sitemapsChecked.length, 4, `Expected 4 sitemaps checked, got ${cappedIndex.sitemapsChecked.length}`);
+  assert.ok(cappedIndex.warnings && cappedIndex.warnings.length > 0, "Expected warning when maxSitemapLinks reached");
+  console.log("✓ PASS: maxSitemapLinks accurately caps traversal");
+
+  // 6d. Enterprise: Gzipped .xml.gz decompression & case-preserving URL normalization
+  console.log("Test 6d: decompressIfGzipped & normalizeSitemapUrlKey");
+  const gzBuf = zlib.gzipSync(Buffer.from(sampleUrlset, "utf8"));
+  assert.equal(decompressIfGzipped(gzBuf), sampleUrlset);
+  assert.equal(decompressIfGzipped(Buffer.from(sampleUrlset, "utf8")), sampleUrlset);
+  assert.notEqual(
+    normalizeSitemapUrlKey("https://Example.COM/About/"),
+    normalizeSitemapUrlKey("https://example.com/about"),
+    "Path casing must be preserved while host is lowercased"
+  );
+  assert.equal(
+    normalizeSitemapUrlKey("HTTPS://Example.COM/About/"),
+    normalizeSitemapUrlKey("https://example.com/About")
+  );
+  console.log("✓ PASS: Gzip decompression and case-preserving URL normalization work");
+
+  // 6e. Enterprise: Namespaced XML (<sm:urlset>) and RSS/Atom feed parsing
+  console.log("Test 6e: Namespaced XML and RSS 2.0 / Atom feeds");
+  const namespacedXml = `<?xml version="1.0" encoding="UTF-8"?>
+  <sm:urlset xmlns:sm="http://www.sitemaps.org/schemas/sitemap/0.9">
+    <sm:url>
+      <sm:loc xml:lang="en">https://example.com/ns-page</sm:loc>
+      <sm:lastmod>2026-12-01</sm:lastmod>
+    </sm:url>
+  </sm:urlset>`;
+  assert.equal(isXmlContent(namespacedXml), true);
+  const nsEntries = parseUrlsetXml(namespacedXml, "https://example.com/ns.xml");
+  assert.equal(nsEntries.length, 1);
+  assert.equal(nsEntries[0].loc, "https://example.com/ns-page");
+
+  const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
+  <rss version="2.0"><channel>
+    <item><link>https://example.com/news/1</link><pubDate>2026-12-01</pubDate></item>
+  </channel></rss>`;
+  assert.equal(isXmlContent(rssXml), true);
+  const rssEntries = parseRssOrAtomXml(rssXml, "https://example.com/rss.xml");
+  assert.equal(rssEntries.length, 1);
+  assert.equal(rssEntries[0].loc, "https://example.com/news/1");
+  console.log("✓ PASS: Namespaced XML and RSS/Atom feeds parsed cleanly");
 
   // 7. API Route Integration Tests
   const server = createTestServer();

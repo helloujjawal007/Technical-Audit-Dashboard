@@ -562,6 +562,11 @@ export interface OdQueueStatus {
   maxConcurrency: number;
 }
 
+export interface RedirectHop {
+  url: string;
+  statusCode: number;
+}
+
 export interface RedirectingLinkEntry {
   pageUrl: string;
   redirectingUrl: string;
@@ -569,6 +574,8 @@ export interface RedirectingLinkEntry {
   redirectTarget: string;
   finalUrl: string;
   hops: number;
+  isLoop?: boolean;
+  chain?: RedirectHop[];
   anchorText?: string;
 }
 
@@ -577,8 +584,11 @@ export interface RedirectExtractionResult {
   targetUrl: string;
   mode: "crawl" | "single" | "batch";
   pagesScanned: number;
+  failedPagesCount?: number;
   uniqueInternalLinksChecked: number;
   totalRedirectingLinks: number;
+  redirectChainsCount?: number;
+  redirectLoopsCount?: number;
   entries: RedirectingLinkEntry[];
   discoveredUrls?: string[];
   warnings?: string[];

@@ -10,13 +10,25 @@ import { extractRedirectingLinks } from "../server/redirectExtractor.js";
 
 export const maxDuration = 60;
 
+const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB cap
+
 function parseJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve) => {
     let data = "";
-    req.on("data", (chunk) => {
+    let size = 0;
+    let aborted = false;
+    req.on("data", (chunk: Buffer | string) => {
+      if (aborted) return;
+      size += typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        aborted = true;
+        resolve({});
+        return;
+      }
       data += chunk;
     });
     req.on("end", () => {
+      if (aborted) return;
       try {
         resolve(data ? JSON.parse(data) : {});
       } catch {
@@ -67,7 +79,10 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       const m = reqUrl.searchParams.get("mode");
       if (m === "crawl" || m === "single" || m === "batch") mode = m;
       const mp = reqUrl.searchParams.get("maxPages");
-      if (mp) maxPages = parseInt(mp, 10);
+      if (mp) {
+        const parsed = parseInt(mp, 10);
+        if (Number.isFinite(parsed) && parsed > 0) maxPages = parsed;
+      }
     }
 
     if (!url && (!pageUrls || pageUrls.length === 0)) {

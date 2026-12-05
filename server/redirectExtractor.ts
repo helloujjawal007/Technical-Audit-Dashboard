@@ -1,7 +1,7 @@
 import { parseHTML } from "linkedom";
 import { safeFetchWithSsrfCheck } from "./ssrfValidator.js";
 import { extractSitemapUrls } from "./sitemapExtractor.js";
-import type { RedirectExtractionResult, RedirectingLinkEntry } from "../src/types.js";
+import type { RedirectExtractionResult, RedirectHop, RedirectingLinkEntry } from "../src/types.js";
 
 export interface ExtractRedirectsOptions {
   url?: string;
@@ -16,6 +16,8 @@ interface RedirectProbeResult {
   redirectTarget: string;
   finalUrl: string;
   hops: number;
+  isLoop: boolean;
+  chain: RedirectHop[];
 }
 
 const DEFAULT_MAX_PAGES = 5000000;
@@ -25,19 +27,22 @@ const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCT
 const SOFT_TIME_BUDGET_MS = IS_SERVERLESS ? 48000 : 24 * 60 * 60 * 1000; // 48s per batch on Vercel, 24h on localhost
 
 const BROWSER_HEADERS = {
-  "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
-  "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "User-Agent":
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+  "Accept-Language": "en-US,en;q=0.9",
   "Accept-Encoding": "gzip, deflate, br",
   "Connection": "keep-alive",
 };
 
 const TWO_PART_TLDS = new Set([
-  "co.uk", "org.uk", "ac.uk", "gov.uk",
-  "com.au", "net.au", "org.au", "edu.au",
-  "co.in", "net.in", "org.in", "firm.in",
-  "co.nz", "co.jp", "co.kr", "co.za",
-  "com.br", "com.mx", "com.sg", "com.hk",
-  "com.tr", "com.tw", "com.my", "com.ph",
+  "co.uk", "org.uk", "ac.uk", "gov.uk", "net.uk", "me.uk", "ltd.uk", "edu.uk",
+  "com.au", "net.au", "org.au", "edu.au", "gov.au",
+  "co.in", "net.in", "org.in", "firm.in", "gov.in", "ac.in", "nic.in",
+  "co.nz", "co.jp", "co.kr", "co.za", "ac.za", "co.il", "co.id", "co.th", "co.ke",
+  "com.br", "com.mx", "com.sg", "com.hk", "com.cn", "net.cn", "org.cn",
+  "com.tr", "com.tw", "com.my", "com.ph", "com.vn", "com.ua", "com.ar",
+  "com.co", "com.pe", "com.pk", "com.bd", "com.ng",
 ]);
 
 /**
@@ -98,6 +103,24 @@ export function extractInternalLinksFromHtml(
   rootHost: string
 ): Array<{ url: string; anchorText: string }> {
   const { document } = parseHTML(html);
+
+  // Respect <base href="..."> when resolving relative URLs
+  let baseUrl = pageUrl;
+  const baseEl = document.querySelector("base[href]");
+  if (baseEl) {
+    const rawBase = (baseEl.getAttribute("href") || "").trim();
+    if (rawBase) {
+      try {
+        const resolvedBase = new URL(rawBase, pageUrl);
+        if (resolvedBase.protocol === "http:" || resolvedBase.protocol === "https:") {
+          baseUrl = resolvedBase.href;
+        }
+      } catch {
+        // Ignore malformed <base> href
+      }
+    }
+  }
+
   const anchors = document.querySelectorAll("a[href]");
   const results: Array<{ url: string; anchorText: string }> = [];
   const seenOnPage = new Set<string>();
@@ -108,7 +131,7 @@ export function extractInternalLinksFromHtml(
 
     let resolved: string;
     try {
-      const parsed = new URL(rawHref, pageUrl);
+      const parsed = new URL(rawHref, baseUrl);
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
       parsed.hash = "";
       resolved = parsed.href;
@@ -134,14 +157,16 @@ export function extractInternalLinksFromHtml(
 
 /**
  * Probes a single URL without auto-following redirects so we capture exact 3xx status and Location target.
- * Follows up to 5 hops manually to compute finalUrl and hop count.
+ * Follows up to 10 hops manually to compute finalUrl, hop count, full chain, and loop detection.
  */
 async function probeRedirectStatus(targetUrl: string): Promise<RedirectProbeResult> {
-  const maxHops = 5;
+  const maxHops = 10;
   let currentUrl = targetUrl;
   let firstStatusCode = 0;
   let firstTarget = "";
   let hops = 0;
+  let isLoop = false;
+  const chain: RedirectHop[] = [];
   const visited = new Set<string>([currentUrl]);
 
   for (let i = 0; i < maxHops; i++) {
@@ -155,8 +180,15 @@ async function probeRedirectStatus(targetUrl: string): Promise<RedirectProbeResu
       });
       res = headAttempt.response;
 
-      // Some servers/WAFs block HEAD with 400, 403, 405, or 501; retry with GET
-      if (res.status === 400 || res.status === 403 || res.status === 405 || res.status === 501) {
+      // Some servers/WAFs block or misreport HEAD with 400, 403, 404, 405, or 501; retry with GET
+      if (
+        res.status === 400 ||
+        res.status === 403 ||
+        res.status === 404 ||
+        res.status === 405 ||
+        res.status === 501
+      ) {
+        res.body?.cancel().catch(() => {});
         const getAttempt = await safeFetchWithSsrfCheck(currentUrl, {
           method: "GET",
           followRedirects: false,
@@ -170,6 +202,8 @@ async function probeRedirectStatus(targetUrl: string): Promise<RedirectProbeResu
     }
 
     if (!res) break;
+    // Drain/cancel body to prevent socket/memory leaks during probing
+    res.body?.cancel().catch(() => {});
 
     const isRedirect = res.status >= 300 && res.status < 400;
     const location = res.headers.get("location");
@@ -182,6 +216,7 @@ async function probeRedirectStatus(targetUrl: string): Promise<RedirectProbeResu
         break;
       }
 
+      chain.push({ url: currentUrl, statusCode: res.status });
       if (hops === 0) {
         firstStatusCode = res.status;
         firstTarget = nextUrl;
@@ -189,6 +224,8 @@ async function probeRedirectStatus(targetUrl: string): Promise<RedirectProbeResu
       hops++;
 
       if (visited.has(nextUrl)) {
+        isLoop = true;
+        currentUrl = nextUrl;
         break;
       }
       visited.add(nextUrl);
@@ -196,6 +233,9 @@ async function probeRedirectStatus(targetUrl: string): Promise<RedirectProbeResu
       continue;
     }
 
+    if (hops > 0) {
+      chain.push({ url: currentUrl, statusCode: res.status });
+    }
     break;
   }
 
@@ -205,6 +245,8 @@ async function probeRedirectStatus(targetUrl: string): Promise<RedirectProbeResu
     redirectTarget: firstTarget,
     finalUrl: currentUrl,
     hops,
+    isLoop,
+    chain,
   };
 }
 
@@ -313,6 +355,9 @@ export async function extractRedirectingLinks(
   const pageLinkOccurrences: Array<{ pageUrl: string; linkUrl: string; anchorText: string }> = [];
   const uniqueInternalLinks = new Set<string>();
   const scannedPages = new Set<string>();
+  let successfulPages = 0;
+  let failedPagesCount = 0;
+  let lastFetchError = "";
   const queue = [...pagesToScan];
   const queuedSet = new Set<string>(pagesToScan);
   const discoveredSubdomains = new Set<string>([parsedRoot.host.toLowerCase()]);
@@ -339,13 +384,20 @@ export async function extractRedirectingLinks(
             signal: AbortSignal.timeout(8000),
           });
 
-          if (!response.ok) return;
+          if (!response.ok) {
+            response.body?.cancel().catch(() => {});
+            failedPagesCount++;
+            lastFetchError = `HTTP ${response.status} ${response.statusText} at ${pageUrl}`;
+            return;
+          }
           const contentType = (response.headers.get("content-type") || "").toLowerCase();
           if (contentType && !contentType.includes("text/html") && !contentType.includes("application/xhtml")) {
+            response.body?.cancel().catch(() => {});
             return;
           }
 
           const html = await response.text();
+          successfulPages++;
           const effectivePageUrl = normalizeUrlWithoutHash(finalUrl || pageUrl);
           const links = extractInternalLinksFromHtml(html, effectivePageUrl, rootHost);
 
@@ -380,8 +432,9 @@ export async function extractRedirectingLinks(
               }
             }
           }
-        } catch {
-          // Skip unreachable pages
+        } catch (err: unknown) {
+          failedPagesCount++;
+          lastFetchError = err instanceof Error ? err.message : String(err);
         }
       })
     );
@@ -414,6 +467,28 @@ export async function extractRedirectingLinks(
     }
   }
 
+  // If zero HTML pages were successfully fetched, report a clear failure
+  if (successfulPages === 0 && failedPagesCount > 0) {
+    return {
+      success: false,
+      targetUrl: normalizedTarget,
+      mode,
+      pagesScanned: 0,
+      failedPagesCount,
+      uniqueInternalLinksChecked: 0,
+      totalRedirectingLinks: 0,
+      redirectChainsCount: 0,
+      redirectLoopsCount: 0,
+      entries: [],
+      error: `Could not scan ${normalizedTarget}: ${lastFetchError || "All target pages failed to load."}`,
+      durationMs: Date.now() - startTime,
+    };
+  }
+
+  if (failedPagesCount > 0) {
+    warnings.push(`${failedPagesCount} page(s) could not be fetched and were skipped (last error: ${lastFetchError}).`);
+  }
+
   // 3. Probe each unique internal link for 3xx redirects
   const probeCache = new Map<string, RedirectProbeResult>();
   const linkList = Array.from(uniqueInternalLinks);
@@ -439,6 +514,8 @@ export async function extractRedirectingLinks(
   // 4. Build (pageUrl, redirectingUrl) output entries
   const entries: RedirectingLinkEntry[] = [];
   const seenPairs = new Set<string>();
+  let redirectChainsCount = 0;
+  let redirectLoopsCount = 0;
 
   for (const occ of pageLinkOccurrences) {
     const probe = probeCache.get(occ.linkUrl);
@@ -448,6 +525,9 @@ export async function extractRedirectingLinks(
     if (seenPairs.has(pairKey)) continue;
     seenPairs.add(pairKey);
 
+    if (probe.hops >= 2) redirectChainsCount++;
+    if (probe.isLoop) redirectLoopsCount++;
+
     entries.push({
       pageUrl: occ.pageUrl,
       redirectingUrl: occ.linkUrl,
@@ -455,6 +535,8 @@ export async function extractRedirectingLinks(
       redirectTarget: probe.redirectTarget,
       finalUrl: probe.finalUrl,
       hops: probe.hops,
+      isLoop: probe.isLoop || undefined,
+      chain: probe.chain.length > 0 ? probe.chain : undefined,
       anchorText: occ.anchorText || undefined,
     });
   }
@@ -463,9 +545,12 @@ export async function extractRedirectingLinks(
     success: true,
     targetUrl: normalizedTarget,
     mode,
-    pagesScanned: scannedPages.size,
+    pagesScanned: successfulPages,
+    failedPagesCount: failedPagesCount > 0 ? failedPagesCount : undefined,
     uniqueInternalLinksChecked: probeCache.size,
     totalRedirectingLinks: entries.length,
+    redirectChainsCount,
+    redirectLoopsCount,
     entries,
     discoveredUrls: linkList,
     warnings: warnings.length > 0 ? warnings : undefined,
