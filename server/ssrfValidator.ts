@@ -239,7 +239,7 @@ export function redactUrl(rawUrl: string): string {
 /**
  * Validates target website URL against SSRF rules.
  */
-export async function validateWebsiteUrl(urlStr: string): Promise<{ valid: boolean; error?: string; normalizedUrl?: string; validatedIp?: string }> {
+export async function validateWebsiteUrl(urlStr: string): Promise<{ valid: boolean; error?: string; normalizedUrl?: string; validatedIp?: string; validatedIps?: string[] }> {
   if (!urlStr || typeof urlStr !== "string") {
     return { valid: false, error: "Website URL is required." };
   }

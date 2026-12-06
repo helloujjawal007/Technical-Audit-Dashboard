@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage, type Color } from "pdf-lib";
-import type { AuditResult, ClientAuditIssue, ClientSeoAuditReport } from "../src/types";
+import type { AuditResult, ClientAuditIssue, ClientSeoAuditReport } from "../src/types.js";
 import { buildClientSeoAuditReport } from "../src/lib/seoReportBuilder.js";
 
 export interface GeneratePdfOptions {

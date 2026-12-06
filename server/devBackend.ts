@@ -10,7 +10,7 @@ import { executeDirectOdAudit } from "./directOdAudit.js";
 import { extractSitemapUrls } from "./sitemapExtractor.js";
 import { extractRedirectingLinks } from "./redirectExtractor.js";
 import { validateWebsiteUrl, validateCallbackUrl } from "./ssrfValidator.js";
-import type { AuditResult, OdAuditRequest } from "../src/types";
+import type { AuditResult, OdAuditRequest } from "../src/types.js";
 
 function parseJsonBody(req: IncomingMessage): Promise<{ data: Record<string, unknown>; error?: string }> {
   return new Promise((resolve) => {
@@ -208,7 +208,7 @@ function checkEndpointAuth(req: IncomingMessage, allowUiAuth = true): AuthCheckR
         .map((s) => s.trim().toLowerCase())
         .filter(Boolean);
 
-      const email = (verifyResult.payload.email || "").trim().toLowerCase();
+      const email = String(verifyResult.payload.email || "").trim().toLowerCase();
       if (!email || !adminList.includes(email)) {
         return {
           authorized: false,
@@ -228,7 +228,7 @@ export function devBackendPlugin(): Plugin {
   return {
     name: "vite-plugin-dev-backend",
     configureServer(server) {
-      if (server.httpServer) {
+      if (server.httpServer && "requestTimeout" in server.httpServer) {
         server.httpServer.requestTimeout = 420_000; // 7 minutes for full website audits (5-6 min target)
         server.httpServer.timeout = 420_000;
       }
@@ -632,7 +632,7 @@ export function devBackendPlugin(): Plugin {
               result: (body.result as Partial<AuditResult>) || {},
               batchResults: Array.isArray(body.batchResults) ? (body.batchResults as Partial<AuditResult>[]) : undefined,
               duplicatesSummary: body.duplicatesSummary as Parameters<typeof generateAuditPdfOnDisk>[0]["duplicatesSummary"],
-              report: body.report as import("../src/types").ClientSeoAuditReport | undefined,
+              report: body.report as import("../src/types.js").ClientSeoAuditReport | undefined,
               takeaways: (body.audit_key_takeaways || body.takeaways) as string | undefined,
             });
             return sendJson(res, 200, {

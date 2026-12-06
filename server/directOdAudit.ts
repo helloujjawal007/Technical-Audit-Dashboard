@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createClient } from "@supabase/supabase-js";
 import { handleSeoAudit } from "./auditRunner.js";
-import type { AuditResult } from "../src/types";
+import type { AuditResult } from "../src/types.js";
 
 export interface DirectOdAuditBody {
   websiteUrl?: string;
@@ -33,6 +33,10 @@ export interface DirectOdAuditResponse {
     titleStatus: string;
   };
   keyTakeaways: string[];
+  pagesAudited?: number;
+  fullAudit?: Partial<AuditResult>;
+  pages?: Array<{ url: string; score: number; title: string | null; description: string | null }>;
+  duplicatesSummary?: Record<string, unknown>;
   auditedAt: string;
 }
 
@@ -372,17 +376,52 @@ export async function executeDirectOdAudit(body: DirectOdAuditBody): Promise<{
     }
   }
 
-  // 3. Live audit execution on cache miss
+  // 3. Live full-site audit execution on cache miss (crawl all discovered pages, fallback to single)
   let auditResult: AuditResult;
+  let allResults: AuditResult[] = [];
+  let duplicatesSummary: Record<string, unknown> | undefined;
   try {
-    auditResult = (await handleSeoAudit({
-      url: normalizedUrl,
-      mode: "single",
-      auditDepth: "standard",
-      bypassCache: forceRefresh,
-      userId: null,
-      companyName: companyName ? String(companyName).trim() : undefined,
-    })) as AuditResult;
+    let targetUrls: string[] = [normalizedUrl];
+    try {
+      const crawlRes = (await handleSeoAudit({
+        url: normalizedUrl,
+        mode: "crawl",
+        auditDepth: "deep",
+      })) as { urls?: string[] };
+      if (Array.isArray(crawlRes.urls) && crawlRes.urls.length > 0) {
+        const maxDirectPages = Math.max(50, Number(process.env.OD_DIRECT_MAX_PAGES) || 500);
+        targetUrls = Array.from(new Set([normalizedUrl, ...crawlRes.urls])).slice(0, maxDirectPages);
+      }
+    } catch {
+      targetUrls = [normalizedUrl];
+    }
+
+    if (targetUrls.length > 1) {
+      const multiRes = (await handleSeoAudit({
+        urls: targetUrls,
+        mode: "multiple",
+        auditDepth: "deep",
+        bypassCache: forceRefresh,
+        userId: null,
+        companyName: companyName ? String(companyName).trim() : undefined,
+      })) as { results?: AuditResult[]; duplicatesSummary?: Record<string, unknown> };
+      allResults = multiRes.results || [];
+      duplicatesSummary = multiRes.duplicatesSummary;
+      auditResult = allResults[0];
+      if (!auditResult) {
+        throw new Error("No pages could be audited.");
+      }
+    } else {
+      auditResult = (await handleSeoAudit({
+        url: normalizedUrl,
+        mode: "single",
+        auditDepth: "deep",
+        bypassCache: forceRefresh,
+        userId: null,
+        companyName: companyName ? String(companyName).trim() : undefined,
+      })) as AuditResult;
+      allResults = [auditResult];
+    }
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : String(err || "Target website is unreachable");
     return {
@@ -449,6 +488,19 @@ export async function executeDirectOdAudit(body: DirectOdAuditBody): Promise<{
     cached: false,
     auditedAt: nowIso,
   });
+  responsePayload.pagesAudited = allResults.length;
+  responsePayload.fullAudit = auditResult;
+  if (allResults.length > 1) {
+    responsePayload.pages = allResults.map((p) => ({
+      url: p.url || normalizedUrl,
+      score: p.score,
+      title: p.title,
+      description: p.description,
+    }));
+  }
+  if (duplicatesSummary) {
+    responsePayload.duplicatesSummary = duplicatesSummary;
+  }
 
   return { statusCode: 200, data: responsePayload };
 }
@@ -460,7 +512,8 @@ export async function handleDirectOdAuditRequest(req: IncomingMessage, res: Serv
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, x-audit-secret, X-OD-Secret, X-Api-Key");
-    return res.end();
+    res.end();
+    return;
   }
 
   if (req.method !== "POST") {

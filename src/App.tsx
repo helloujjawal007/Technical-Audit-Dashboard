@@ -16,7 +16,6 @@ import { ModernScanningState } from "@/components/ModernScanningState";
 import { ReadyHeroState } from "@/components/ReadyHeroState";
 import {
   initStealthBackgroundWorker,
-  enqueueStealthSite,
   setForegroundAuditActive,
   getStealthJobs,
   type StealthJob,
@@ -585,17 +584,8 @@ function App() {
 
     setCrawlTotalDiscovered(uniqueUrls.length);
 
-    if (uniqueUrls.length > 500) {
-      enqueueStealthSite({
-        url: uniqueUrls[0],
-        urls: uniqueUrls,
-        depth,
-      });
-      // Audit top 500 priority pages in foreground (up to 5-6 minutes)
-      await auditMultiplePages(uniqueUrls.slice(0, 500), auditType, depth);
-    } else {
-      await auditMultiplePages(uniqueUrls, auditType, depth);
-    }
+    // Audit all URLs in foreground (up to the 6-minute time budget in auditMultiplePages)
+    await auditMultiplePages(uniqueUrls, auditType, depth);
   };
 
   const handleCrawlAudit = async (normalizedUrl: string, auditType: AuditMode, depth: AuditDepth) => {
@@ -620,17 +610,8 @@ function App() {
       setCrawlSitemapUrl(crawlData.sitemapUrl);
       setCrawlTotalDiscovered(urls.length);
 
-      if (urls.length > 500) {
-        enqueueStealthSite({
-          url: normalizedUrl,
-          urls,
-          depth,
-        });
-        // Interactive full website audit runs up to 500 priority pages (up to 5-6 mins)
-        await auditMultiplePages(urls.slice(0, 500), auditType, depth);
-      } else {
-        await auditMultiplePages(urls, auditType, depth);
-      }
+      // Audit all discovered pages in foreground (up to the 6-minute time budget in auditMultiplePages)
+      await auditMultiplePages(urls, auditType, depth);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Crawl failed";
       setError(msg);

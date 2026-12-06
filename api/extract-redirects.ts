@@ -46,13 +46,15 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
   if (req.method === "OPTIONS") {
     res.statusCode = 200;
-    return res.end();
+    res.end();
+    return;
   }
 
   if (req.method !== "POST" && req.method !== "GET") {
     res.statusCode = 405;
     res.setHeader("Content-Type", "application/json");
-    return res.end(JSON.stringify({ success: false, error: "Method Not Allowed. Use POST." }));
+    res.end(JSON.stringify({ success: false, error: "Method Not Allowed. Use POST." }));
+    return;
   }
 
   try {
@@ -88,18 +90,19 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     if (!url && (!pageUrls || pageUrls.length === 0)) {
       res.statusCode = 400;
       res.setHeader("Content-Type", "application/json");
-      return res.end(JSON.stringify({ success: false, error: "Missing required parameter: url or pageUrls is required." }));
+      res.end(JSON.stringify({ success: false, error: "Missing required parameter: url or pageUrls is required." }));
+      return;
     }
 
     const result = await extractRedirectingLinks({ url, pageUrls, mode, maxPages });
 
     res.statusCode = result.success ? 200 : 422;
     res.setHeader("Content-Type", "application/json");
-    return res.end(JSON.stringify(result));
+    res.end(JSON.stringify(result));
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Internal server error occurred while extracting redirecting links.";
     res.statusCode = 500;
     res.setHeader("Content-Type", "application/json");
-    return res.end(JSON.stringify({ success: false, error: message }));
+    res.end(JSON.stringify({ success: false, error: message }));
   }
 }

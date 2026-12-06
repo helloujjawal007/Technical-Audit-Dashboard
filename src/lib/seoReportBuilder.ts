@@ -6,7 +6,7 @@ import type {
   ClientAuditIssue,
   ClientSeoAuditReport,
   TechnicalAuditArea,
-} from "../types";
+} from "../types.js";
 
 export const AUDIT_AREAS_ORDER: TechnicalAuditArea[] = [
   "Crawlability & Indexability",

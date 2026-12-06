@@ -281,9 +281,12 @@ interface CategoryScore {
 }
 
 interface AuditResult {
+  url?: string;
+  canonicalUrl?: string | null;
   score: number;
   title: string | null;
   description: string | null;
+  platform?: string;
   checks: CheckResult[];
   categoryScores: CategoryScore[];
   robotsContent: string | null;
@@ -317,6 +320,9 @@ interface AuditResult {
   contentRecommendations: ContentRecommendation[];
   keywordMetrics: KeywordMetric[];
   customAudit?: CustomAuditData;
+  redirectChain?: string[];
+  urlStructure?: Record<string, unknown>;
+  wwwConsistency?: Record<string, unknown>;
 }
 
 function normalizeUrl(input: string): string {
@@ -643,8 +649,8 @@ async function fetchSitemapContent(url: string): Promise<string | null> {
   return null;
 }
 
-// Recursively resolve sitemaps: if root is a sitemap index, fetch child sitemaps (digs up to maxChildSitemaps = 7)
-async function resolveAllSitemapUrls(rootXml: string, rootUrl: string, maxChildSitemaps: number = 7): Promise<{ urls: string[]; sitemapsChecked: string[] }> {
+// Recursively resolve sitemaps: if root is a sitemap index, fetch child sitemaps (up to maxChildSitemaps = 100)
+async function resolveAllSitemapUrls(rootXml: string, rootUrl: string, maxChildSitemaps: number = 100): Promise<{ urls: string[]; sitemapsChecked: string[] }> {
   const sitemapsChecked: string[] = [rootUrl];
   const pageUrls: string[] = [];
   const seen = new Set<string>();
@@ -1131,27 +1137,34 @@ interface CustomAuditData {
 }
 
 async function discoverCustomUrls(seedUrl: string, sitemapContent: string | null, sitemapUrl: string | null): Promise<string[]> {
+  const MAX_DISCOVERED_URLS = 2000;
   const seed = new URL(seedUrl);
   const seedHostname = normalizeHostname(seed.hostname);
   const seen = new Set<string>([seedUrl]);
   const queue = [seedUrl];
 
   if (sitemapContent && sitemapUrl) {
-    const crawled = await resolveAllSitemapUrls(sitemapContent, sitemapUrl);
-    if (crawled.urls.length >= 50) return [...new Set(crawled.urls)].slice(0, 100);
+    const crawled = await resolveAllSitemapUrls(sitemapContent, sitemapUrl, 100);
+    if (crawled.urls.length >= 50) return [...new Set(crawled.urls)].slice(0, MAX_DISCOVERED_URLS);
     for (const u of crawled.urls) {
-      if (!seen.has(u) && seen.size < 100) {
+      if (!seen.has(u) && seen.size < MAX_DISCOVERED_URLS) {
         seen.add(u);
         queue.push(u);
       }
     }
   }
 
-  while (queue.length > 0 && seen.size < 100) {
-    const batch = queue.splice(0, 10);
+  const browserHeaders = {
+    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+  };
+
+  while (queue.length > 0 && seen.size < MAX_DISCOVERED_URLS) {
+    const batch = queue.splice(0, 15);
     const discovered = await Promise.all(batch.map(async (url) => {
       try {
-        const { response } = await safeFetchWithSsrfCheck(url, { headers: { "User-Agent": "SEO-Audit-Bot/1.0" }, signal: AbortSignal.timeout(6000) });
+        const { response } = await safeFetchWithSsrfCheck(url, { headers: browserHeaders, signal: AbortSignal.timeout(6000) });
         if (!response.ok) return [];
         const html = await response.text();
         const { document: doc } = parseHTML(html);
@@ -1160,7 +1173,7 @@ async function discoverCustomUrls(seedUrl: string, sitemapContent: string | null
           .filter((href) => href && /^https?:$/i.test(new URL(href).protocol) && normalizeHostname(new URL(href).hostname) === seedHostname);
       } catch { return []; }
     }));
-    for (const urls of discovered) for (const url of urls) if (!seen.has(url) && seen.size < 100) { seen.add(url); queue.push(url); }
+    for (const urls of discovered) for (const url of urls) if (!seen.has(url) && seen.size < MAX_DISCOVERED_URLS) { seen.add(url); queue.push(url); }
   }
   return [...seen];
 }
@@ -1181,10 +1194,16 @@ async function collectCustomAudit(urls: string[]): Promise<CustomAuditData> {
 
   let nextIndex = 0;
   const scan = async (): Promise<void> => {
-    while (nextIndex < urls.length && nextIndex < 100) {
+    while (nextIndex < urls.length && nextIndex < 2000) {
       const url = urls[nextIndex++];
       try {
-        const { response } = await safeFetchWithSsrfCheck(url, { headers: { "User-Agent": "SEO-Audit-Bot/1.0" }, signal: AbortSignal.timeout(7000) });
+        const { response } = await safeFetchWithSsrfCheck(url, {
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          },
+          signal: AbortSignal.timeout(7000),
+        });
         if (response.status >= 300 && response.status < 400) { redirects.push({ source: url, target: response.headers.get("location"), status: response.status }); continue; }
         if (!response.ok) continue;
         const html = await response.text();
@@ -3139,10 +3158,10 @@ export async function handleSeoAudit(body: Record<string, unknown>) {
       /\/sitemap/i.test(targetUrl);
 
     if (isExplicitSitemapUrl) {
-      // Crawl ONLY the exact sitemap URL that the user entered (digs up to 7 child sitemaps)
+      // Crawl ONLY the exact sitemap URL that the user entered (up to 100 child sitemaps)
       const directSitemapContent = await fetchSitemapContent(targetUrl);
       if (directSitemapContent) {
-        const resolved = await resolveAllSitemapUrls(directSitemapContent, targetUrl, 7);
+        const resolved = await resolveAllSitemapUrls(directSitemapContent, targetUrl, 100);
         urls = resolved.urls;
         sitemapsChecked = resolved.sitemapsChecked;
       }
@@ -3162,7 +3181,7 @@ export async function handleSeoAudit(body: Record<string, unknown>) {
 
     // Otherwise, if a general domain was provided, look up origin sitemap
     if (sitemapContent) {
-      const resolved = await resolveAllSitemapUrls(sitemapContent, sitemapUrl || "", 7);
+      const resolved = await resolveAllSitemapUrls(sitemapContent, sitemapUrl || "", 100);
       urls = resolved.urls;
       sitemapsChecked = resolved.sitemapsChecked;
     }
@@ -3280,21 +3299,26 @@ export async function handleSeoAudit(body: Record<string, unknown>) {
 export interface OdTakeawayItem {
   id: string;
   finding: string;
-  severity: "critical" | "high" | "medium";
+  severity: "critical" | "high" | "medium" | "low";
   metric: string;
   sampleSize: number;
+  source: "measured" | "estimated";
   detail: string;
+  example?: string;
   recommendation: string;
 }
 
 export interface OdTakeaways {
   overallScore: number;
   grade: "A+" | "A" | "B" | "C" | "D" | "F";
+  executiveSummary?: string;
   summaryText: string;
   topIssues: OdTakeawayItem[];
   stagesFinished: string[];
   pagesAudited: number;
-  clientReport?: import("../src/types").ClientSeoAuditReport;
+  noOpportunity?: boolean;
+  dataSources: Record<string, "measured" | "estimated" | "computed">;
+  clientReport?: import("../src/types.js").ClientSeoAuditReport;
   metrics: {
     ttfbMs: number;
     estimatedLcpSec: number;
@@ -3304,8 +3328,18 @@ export interface OdTakeaways {
     missingH1Count: number;
     duplicateTitlesCount: number;
     duplicateDescCount: number;
+    duplicateH1Count?: number;
+    missingCanonicalCount?: number;
     schemaCount: number;
     httpsRedirect: boolean;
+    pagesWithoutInternalLinks?: number;
+    pagesWithoutExternalLinks?: number;
+    externalLinksWithoutNofollow?: number;
+    internalLinksWithNofollow?: number;
+    totalInternalLinks?: number;
+    totalExternalLinks?: number;
+    totalDofollowLinks?: number;
+    totalNofollowLinks?: number;
   };
 }
 

@@ -1,6 +1,6 @@
 import zlib from "node:zlib";
 import { safeFetchWithSsrfCheck } from "./ssrfValidator.js";
-import type { SitemapExtractionResult, SitemapUrlEntry } from "../src/types";
+import type { SitemapExtractionResult, SitemapUrlEntry } from "../src/types.js";
 
 export const DEFAULT_MAX_SITEMAP_URLS = 5000000;
 export const DEFAULT_MAX_SITEMAP_DEPTH = 25;

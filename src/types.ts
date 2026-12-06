@@ -390,7 +390,7 @@ export interface OdAuditRequest {
 export interface OdTakeawayItem {
   id: string;
   finding: string;
-  severity: "critical" | "high" | "medium";
+  severity: "critical" | "high" | "medium" | "low";
   metric: string;
   sampleSize: number;
   source: "measured" | "estimated";
@@ -536,6 +536,21 @@ export interface OdJob {
   score?: number;
   grade?: string;
   takeaways?: OdTakeaways;
+  fullAudit?: {
+    pagesAudited: number;
+    primaryAudit?: Partial<AuditResult>;
+    pages?: Array<{
+      url: string;
+      score: number;
+      title: string | null;
+      description: string | null;
+      checksCount: number;
+      failedCount: number;
+      warnCount: number;
+      passCount: number;
+    }>;
+    duplicatesSummary?: Record<string, unknown>;
+  };
   pdfPath?: string;
   pdfName?: string;
   pdfBase64?: string;

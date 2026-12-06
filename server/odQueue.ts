@@ -4,7 +4,7 @@ import { handleSeoAudit, generateOdTakeaways } from "./auditRunner.js";
 import { generateAuditPdfOnDisk } from "./pdfGenerator.js";
 import { buildClientSeoAuditReport } from "../src/lib/seoReportBuilder.js";
 import { redactUrl, safeFetchWithSsrfCheck } from "./ssrfValidator.js";
-import type { OdAuditRequest, OdJob, OdQueueStatus, AuditResult } from "../src/types";
+import type { OdAuditRequest, OdJob, OdQueueStatus, AuditResult } from "../src/types.js";
 
 // Configuration defaults
 const MAX_CONCURRENCY = Math.max(1, Number(process.env.OD_CONCURRENCY) || 5);
@@ -385,8 +385,8 @@ async function executeOdJob(job: OdJob): Promise<void> {
           });
           const other = discovered.filter((u) => !highPriority.includes(u));
 
-          // Audit at least 50 pages if available on the website (or all discovered pages if fewer)
-          const TARGET_AUDIT_PAGES = Math.max(50, Number(process.env.OD_AUDIT_MAX_PAGES) || 50);
+          // Audit all discovered pages on the website (up to OD_AUDIT_MAX_PAGES or 2000)
+          const TARGET_AUDIT_PAGES = Math.max(50, Number(process.env.OD_AUDIT_MAX_PAGES) || 2000);
           const selected = [rawUrl, ...highPriority, ...other];
           keyUrls = Array.from(new Set(selected)).slice(0, TARGET_AUDIT_PAGES);
         }
@@ -416,7 +416,7 @@ async function executeOdJob(job: OdJob): Promise<void> {
         const multiRes = (await handleSeoAudit({
           urls: keyUrls,
           mode: "multiple",
-          auditDepth: "standard",
+          auditDepth: "deep",
         })) as {
           results?: AuditResult[];
           duplicatesSummary?: typeof duplicatesSummary;
@@ -429,7 +429,7 @@ async function executeOdJob(job: OdJob): Promise<void> {
         const singleRes = (await handleSeoAudit({
           url: rawUrl,
           mode: "single",
-          auditDepth: "standard",
+          auditDepth: "deep",
         })) as AuditResult;
         primaryAudit = singleRes;
         batchAudits = [singleRes];
@@ -615,6 +615,21 @@ async function executeOdJob(job: OdJob): Promise<void> {
     job.score = takeaways.overallScore;
     job.grade = takeaways.grade;
     job.takeaways = takeaways;
+    job.fullAudit = {
+      pagesAudited: batchAudits.length,
+      primaryAudit,
+      pages: batchAudits.map((p) => ({
+        url: p.url || rawUrl,
+        score: p.score,
+        title: p.title,
+        description: p.description,
+        checksCount: p.checks?.length || 0,
+        failedCount: p.checks?.filter((c) => c.status === "fail").length || 0,
+        warnCount: p.checks?.filter((c) => c.status === "warn").length || 0,
+        passCount: p.checks?.filter((c) => c.status === "pass").length || 0,
+      })),
+      duplicatesSummary: duplicatesSummary as Record<string, unknown>,
+    };
     job.dataSources = takeaways.dataSources;
     job.isPartial = isPartial;
     job.status = isPartial ? "partial" : "ready";
@@ -728,6 +743,9 @@ export async function dispatchOdCallback(job: OdJob): Promise<boolean> {
     reason: job.nonAuditableReason || null,
     score: job.status === "failed" ? null : (job.score || job.takeaways?.overallScore || 50),
     takeaways: job.takeaways || null,
+    clientReport: job.takeaways?.clientReport || null,
+    fullAudit: job.fullAudit || null,
+    pagesAudited: job.fullAudit?.pagesAudited ?? job.takeaways?.pagesAudited ?? 0,
     findings: formattedFindings,
     pdf: job.pdfBase64 || null,
     pdfBase64: job.pdfBase64 || null,
