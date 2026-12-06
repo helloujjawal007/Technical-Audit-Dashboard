@@ -392,8 +392,11 @@ function App() {
 
     let completedCount = 0;
     let nextIndex = 0;
-    // 12 parallel workers allow up to 100 pages in under 45-60 seconds
-    const CONCURRENCY = 12;
+    let hitTimeBudget = false;
+    const auditStartTime = Date.now();
+    // 16 parallel workers + 6-minute (360s) time budget for full website audits
+    const CONCURRENCY = 16;
+    const FULL_AUDIT_TIME_BUDGET_MS = 6 * 60 * 1000;
 
     const checkPaused = async () => {
       while (pauseRef.current && !cancelRef.current) {
@@ -405,6 +408,10 @@ function App() {
       while (nextIndex < urls.length && !cancelRef.current) {
         await checkPaused();
         if (cancelRef.current) break;
+        if (Date.now() - auditStartTime >= FULL_AUDIT_TIME_BUDGET_MS) {
+          hitTimeBudget = true;
+          break;
+        }
 
         const i = nextIndex++;
         const pageUrl = urls[i];
@@ -454,6 +461,16 @@ function App() {
     try {
       const workers = Array.from({ length: Math.min(CONCURRENCY, urls.length) }, () => worker());
       await Promise.all(workers);
+
+      if (hitTimeBudget) {
+        setCrawlPages((currentPages) =>
+          currentPages.map((p) =>
+            p.status === "pending"
+              ? { ...p, status: "failed", error: "Skipped: reached 6-minute full audit time budget" }
+              : p
+          )
+        );
+      }
 
       // Cross-page duplicate analysis pass across all completed crawl results
       setCrawlPages((currentPages) => {
@@ -568,14 +585,14 @@ function App() {
 
     setCrawlTotalDiscovered(uniqueUrls.length);
 
-    if (uniqueUrls.length > 100) {
+    if (uniqueUrls.length > 500) {
       enqueueStealthSite({
         url: uniqueUrls[0],
         urls: uniqueUrls,
         depth,
       });
-      // Audit top 100 priority pages immediately in < 2 minutes
-      await auditMultiplePages(uniqueUrls.slice(0, 100), auditType, depth);
+      // Audit top 500 priority pages in foreground (up to 5-6 minutes)
+      await auditMultiplePages(uniqueUrls.slice(0, 500), auditType, depth);
     } else {
       await auditMultiplePages(uniqueUrls, auditType, depth);
     }
@@ -603,14 +620,14 @@ function App() {
       setCrawlSitemapUrl(crawlData.sitemapUrl);
       setCrawlTotalDiscovered(urls.length);
 
-      if (urls.length > 100) {
+      if (urls.length > 500) {
         enqueueStealthSite({
           url: normalizedUrl,
           urls,
           depth,
         });
-        // Interactive audit audits top 100 priority pages in < 2 mins
-        await auditMultiplePages(urls.slice(0, 100), auditType, depth);
+        // Interactive full website audit runs up to 500 priority pages (up to 5-6 mins)
+        await auditMultiplePages(urls.slice(0, 500), auditType, depth);
       } else {
         await auditMultiplePages(urls, auditType, depth);
       }

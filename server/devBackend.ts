@@ -228,6 +228,10 @@ export function devBackendPlugin(): Plugin {
   return {
     name: "vite-plugin-dev-backend",
     configureServer(server) {
+      if (server.httpServer) {
+        server.httpServer.requestTimeout = 420_000; // 7 minutes for full website audits (5-6 min target)
+        server.httpServer.timeout = 420_000;
+      }
       server.middlewares.use(async (req, res, next) => {
         const url = req.url?.split("?")[0] || "";
 

@@ -8,7 +8,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extractRedirectingLinks } from "../server/redirectExtractor.js";
 
-export const maxDuration = 60;
+export const maxDuration = 360;
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB cap
 

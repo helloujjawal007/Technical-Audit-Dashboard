@@ -9,7 +9,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extractSitemapUrls } from "../server/sitemapExtractor.js";
 
-export const maxDuration = 60;
+export const maxDuration = 360;
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024; // 10 MB cap for raw XML payloads
 

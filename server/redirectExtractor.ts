@@ -24,7 +24,7 @@ const DEFAULT_MAX_PAGES = 5000000;
 const HARD_MAX_PAGES = 5000000;
 const SITEMAP_MAX_DEPTH = 7;
 const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
-const SOFT_TIME_BUDGET_MS = IS_SERVERLESS ? 48000 : 24 * 60 * 60 * 1000; // 48s per batch on Vercel, 24h on localhost
+const SOFT_TIME_BUDGET_MS = IS_SERVERLESS ? 300000 : 24 * 60 * 60 * 1000; // 5 mins per batch on Vercel, 24h on localhost
 
 const BROWSER_HEADERS = {
   "User-Agent":
