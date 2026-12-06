@@ -97,7 +97,7 @@ async function runComprehensiveVerification() {
     const testAudit: Partial<AuditResult> = {
       score: 70,
       pageSpeed: {
-        responseTimeMs: 850,
+        responseTimeMs: 1850,
         htmlSizeBytes: 30000,
         estimatedTransferTimeSec: 0.9,
         resources: 20,
@@ -141,7 +141,7 @@ async function runComprehensiveVerification() {
     }
 
     const ttfbFinding = takeawaysNoPsi.topIssues.find((i) => i.id === "ttfb-latency");
-    if (ttfbFinding && ttfbFinding.source === "measured" && ttfbFinding.metric.includes("TTFB 850ms")) {
+    if (ttfbFinding && ttfbFinding.source === "measured" && ttfbFinding.metric.includes("TTFB 1850ms")) {
       logPass(`Hard-measured TTFB is reported instead: "${ttfbFinding.metric}" (source: ${ttfbFinding.source})`);
     } else {
       throw new Error(`Expected measured TTFB finding, got: ${JSON.stringify(ttfbFinding)}`);

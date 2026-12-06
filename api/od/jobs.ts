@@ -21,7 +21,8 @@ export default function handler(req: IncomingMessage, res: ServerResponse) {
 
   if (req.method === "OPTIONS") {
     res.statusCode = 200;
-    return res.end();
+    res.end();
+    return;
   }
 
   res.end(

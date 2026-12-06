@@ -238,6 +238,7 @@ export function devBackendPlugin(): Plugin {
         if (
           !url.startsWith("/functions/v1/") &&
           !url.startsWith("/api/od/") &&
+          !url.startsWith("/api/seo-audit") &&
           !url.startsWith("/api/extract-sitemap") &&
           !url.startsWith("/api/extract-redirects")
         ) {
@@ -515,7 +516,7 @@ export function devBackendPlugin(): Plugin {
           }
 
           // 2. SEO Audit & Sitemap Crawl (Single & Batch)
-          if (endpoint === "seo-audit") {
+          if (endpoint === "seo-audit" || endpoint === "api/seo-audit" || url.startsWith("/api/seo-audit")) {
             const { data: body, error: parseError } = await parseJsonBody(req);
             if (parseError) {
               return sendJson(res, 400, { error: parseError });
