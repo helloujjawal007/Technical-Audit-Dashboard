@@ -102,7 +102,6 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
 
       const startNormalized =
         mode === "batch" ? normalizeForQueue(parsedBatch[0]) : normalizeForQueue(targetUrl.trim());
-      const rootHost = new URL(startNormalized).host.toLowerCase();
 
       const queue: string[] = [];
       const queuedOrScanned = new Set<string>();
@@ -157,12 +156,24 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
           `Scanning ${totalPagesScanned + chunk.length} pages (${queue.length} queued, ${mergedEntries.length} redirects found)...`
         );
 
-        const batchRes = await extractRedirectsApi({
-          url: startNormalized,
-          pageUrls: chunk,
-          mode: "batch",
-          maxPages: chunk.length,
-        });
+        let batchRes: RedirectExtractionResult;
+        try {
+          batchRes = await extractRedirectsApi({
+            url: startNormalized,
+            pageUrls: chunk,
+            mode: "batch",
+            maxPages: chunk.length,
+          });
+        } catch (batchErr: unknown) {
+          const msg = batchErr instanceof Error ? batchErr.message : "A batch failed during scan.";
+          if (totalPagesScanned === 0) {
+            setError(msg);
+            setResult(null);
+            return;
+          }
+          allWarnings.push(msg);
+          continue;
+        }
 
         if (!batchRes.success) {
           if (totalPagesScanned === 0) {
@@ -193,12 +204,11 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
             if (mode === "crawl" && queuedOrScanned.size < maxPages) {
               try {
                 const parsed = new URL(dUrl);
-                const host = parsed.host.toLowerCase();
                 if (!discoveredSubdomainOrigins.has(parsed.origin)) {
                   discoveredSubdomainOrigins.add(parsed.origin);
                   newSubOrigins.push(parsed.origin);
                 }
-                enqueueUrl(dUrl, host !== rootHost);
+                enqueueUrl(dUrl, false);
               } catch {
                 // ignore invalid URL
               }
@@ -219,7 +229,7 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
                 if (subRes.success && subRes.urlStrings.length > 0) {
                   for (const u of subRes.urlStrings) {
                     if (queuedOrScanned.size >= maxPages) break;
-                    enqueueUrl(u, true);
+                    enqueueUrl(u, false);
                   }
                 }
               } catch {
