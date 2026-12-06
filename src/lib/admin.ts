@@ -1,3 +1,11 @@
+export const SUPER_ADMIN_EMAILS = [
+  "ujjawalkumar5651@gmail.com",
+  "ransh5035@gmail.com",
+  "cloudconsultancy.ad@gmail.com",
+  "team.onlinedigitalsolution@gmail.com",
+  "hello.ujjawal007@gmail.com",
+];
+
 export function isSystemAdminUser(
   userCandidate?: { email?: string | null; id?: string; user_metadata?: Record<string, unknown> } | null
 ): boolean {
@@ -8,6 +16,8 @@ export function isSystemAdminUser(
     .map((s: string) => s.trim().toLowerCase())
     .filter(Boolean);
 
+  const allAdmins = new Set([...SUPER_ADMIN_EMAILS, ...configuredAdmins]);
+
   const email = (
     userCandidate.email ||
     (typeof userCandidate.user_metadata?.email === "string" ? userCandidate.user_metadata.email : "") ||
@@ -16,7 +26,7 @@ export function isSystemAdminUser(
     .trim()
     .toLowerCase();
 
-  if (email && configuredAdmins.includes(email)) return true;
+  if (email && allAdmins.has(email)) return true;
 
   const hashStr = (str: string) => {
     let hash = 0;

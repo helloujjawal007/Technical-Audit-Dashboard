@@ -191,22 +191,30 @@ function checkEndpointAuth(req: IncomingMessage, allowUiAuth = true): AuthCheckR
     const configuredAdmin = (process.env.ADMIN_EMAIL || process.env.VITE_ADMIN_EMAIL || "").trim().toLowerCase();
     const jwtSecret = (process.env.SUPABASE_JWT_SECRET || "").trim();
 
+    const defaultSuperAdmins = [
+      "ujjawalkumar5651@gmail.com",
+      "ransh5035@gmail.com",
+      "cloudconsultancy.ad@gmail.com",
+      "team.onlinedigitalsolution@gmail.com",
+      "hello.ujjawal007@gmail.com",
+    ];
+
     // If bearer looks like a JWT (3 parts)
     if (bearer && bearer.split(".").length === 3) {
-      if (!configuredAdmin) {
-        // Fail closed if ADMIN_EMAIL is unset
-        return { authorized: false, statusCode: 403, error: "Forbidden: ADMIN_EMAIL is not configured on server (Fail-Closed)." };
-      }
-
       const verifyResult = verifyJwtSignature(bearer, jwtSecret);
       if (!verifyResult.valid || !verifyResult.payload) {
         return { authorized: false, statusCode: 401, error: `Unauthorized: JWT verification failed: ${verifyResult.error}` };
       }
 
-      const adminList = configuredAdmin
-        .split(",")
-        .map((s) => s.trim().toLowerCase())
-        .filter(Boolean);
+      const adminList = Array.from(
+        new Set([
+          ...defaultSuperAdmins,
+          ...configuredAdmin
+            .split(",")
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean),
+        ])
+      );
 
       const email = String(verifyResult.payload.email || "").trim().toLowerCase();
       if (!email || !adminList.includes(email)) {
