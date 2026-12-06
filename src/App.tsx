@@ -119,6 +119,7 @@ function App() {
   // Dashboard tool tab & sitemap integration
   const [dashboardToolTab, setDashboardToolTab] = useState<"audit" | "sitemap" | "redirects">("audit");
   const [pendingBatchUrls, setPendingBatchUrls] = useState<string>("");
+  const resultsSectionRef = useRef<HTMLElement | null>(null);
 
   // When user signs in via Magic Link, automatically prompt them to set their account password
   useEffect(() => {
@@ -1028,13 +1029,17 @@ function App() {
                       setHistoryTab("multiple");
                     }}
                     onAuditSinglePage={(url) => {
-                      handleAudit(url, "single", "standard");
+                      setDashboardToolTab("audit");
+                      handleAudit(url, "single", "deep");
+                      setTimeout(() => resultsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
                     }}
                   />
                 ) : dashboardToolTab === "redirects" ? (
                   <RedirectExtractor
                     onAuditSinglePage={(url) => {
-                      handleAudit(url, "single", "standard");
+                      setDashboardToolTab("audit");
+                      handleAudit(url, "single", "deep");
+                      setTimeout(() => resultsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
                     }}
                   />
                 ) : (
@@ -1151,7 +1156,7 @@ function App() {
             </section>
 
             {/* Section 2: Results / Scanner / Ready Hero */}
-            <section className="bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-8 shadow-xs min-h-[460px]">
+            <section ref={resultsSectionRef} className="bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-8 shadow-xs min-h-[460px]">
               {loading ? (
                 <ModernScanningState
                   url={selected?.url || (view === "crawl" ? crawlBaseUrl : "")}
