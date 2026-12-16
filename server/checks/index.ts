@@ -91,16 +91,34 @@ export function runAllSinglePageSfChecks(
       detail: `HTTP ${page.statusCode} ${page.statusText}`,
       value: String(page.statusCode),
     });
+  } else if (page.statusCode === 404) {
+    responseIssues.push({
+      id: "response-404",
+      category: "Response Codes",
+      status: "fail",
+      label: "404 Not Found",
+      detail: `HTTP 404 ${page.statusText || "Not Found"}`,
+      value: "404",
+    });
   } else if (page.statusCode >= 400) {
     responseIssues.push({
       id: "response-4xx",
       category: "Response Codes",
       status: "fail",
-      label: `Client Error (${page.statusCode})`,
+      label: `Client Error 4xx (${page.statusCode})`,
       detail: `HTTP ${page.statusCode} ${page.statusText}`,
       value: String(page.statusCode),
     });
-  } else if (page.statusCode === 301 || page.statusCode === 308) {
+  } else if (page.statusCode === 301) {
+    responseIssues.push({
+      id: "redirect-301",
+      category: "Response Codes",
+      status: "info",
+      label: "301 Permanent Redirect",
+      detail: `301 Redirects to ${page.finalUrl}`,
+      value: page.finalUrl,
+    });
+  } else if (page.statusCode === 308) {
     responseIssues.push({
       id: "redirect-3xx-permanent",
       category: "Response Codes",
@@ -114,7 +132,7 @@ export function runAllSinglePageSfChecks(
       id: "redirect-3xx-temporary",
       category: "Response Codes",
       status: "warn",
-      label: `Temporary Redirect (${page.statusCode})`,
+      label: `3xx Temporary Redirect (${page.statusCode})`,
       detail: `Redirects to ${page.finalUrl}`,
       value: page.finalUrl,
     });

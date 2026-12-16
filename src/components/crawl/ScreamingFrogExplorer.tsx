@@ -725,6 +725,20 @@ export function ScreamingFrogExplorer({ pages, baseUrl }: ScreamingFrogExplorerP
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
+                              downloadCsv(
+                                `${hostSlug}-${iss.id}-urls.csv`,
+                                generateSingleIssueUrlsCsv(iss.id, iss.label, iss.entries)
+                              );
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                            title="Export URLs for this issue"
+                          >
+                            <Download className="w-3 h-3" /> Export CSV
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
                               handleOpenFix(iss.id, iss.label, iss.status, urls);
                             }}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold"

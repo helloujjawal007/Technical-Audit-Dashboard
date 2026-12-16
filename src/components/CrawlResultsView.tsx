@@ -2,7 +2,7 @@ import { useState, useMemo } from "react";
 import { Download, ChevronDown, ChevronRight, Loader2, CheckCircle2, XCircle, AlertCircle, FileSpreadsheet, FileText, ExternalLink, Search, Pause, ListFilter, AlertTriangle, Link2, Zap, ChevronLeft, Wrench, Copy } from "lucide-react";
 import type { CrawlPageResult, AuditResult, CheckResult } from "@/types";
 import { scoreColor, CATEGORY_META, STATUS_META } from "@/types";
-import { generateCrawlCsv, downloadCsv, downloadExcel, generateIssueCsv, generateDuplicateMissingCsv, generateRedirectedInternalLinksCsv, getRedirectedInternalLinks } from "@/lib/csv";
+import { generateCrawlCsv, downloadCsv, downloadExcel, generateIssueCsv, generateDuplicateMissingCsv, generateRedirectedInternalLinksCsv, getRedirectedInternalLinks, generateSingleIssueUrlsCsv } from "@/lib/csv";
 import { ResultsView } from "@/components/ResultsView";
 import { ClientAuditReport } from "@/components/ClientAuditReport";
 import { CopyButton } from "@/components/CopyButton";
@@ -237,18 +237,47 @@ export function CrawlResultsView({
     ]),
   ];
 
-  // Build issue-centric data: group by check ID across all completed pages
+  // Build issue-centric data: split generic checks into granular Screaming Frog issues
   const issues = useMemo(() => {
-    const issueMap = new Map<string, { check: CheckResult; urls: string[] }>();
+    const normalizeIssueBucket = (check: CheckResult): { key: string; normalizedCheck: CheckResult } => {
+      const d = (check.detail || "").toLowerCase();
+      if (check.id === "title") {
+        if (d.includes("missing")) return { key: "missing-title-tag", normalizedCheck: { ...check, label: "Title Missing" } };
+        if (d.includes("short")) return { key: "title-below-30-chars", normalizedCheck: { ...check, label: "Title Too Short (< 30 chars)" } };
+        if (d.includes("long")) return { key: "title-over-60-chars", normalizedCheck: { ...check, label: "Title Too Long (> 60 chars)" } };
+      }
+      if (check.id === "meta-description") {
+        if (d.includes("missing")) return { key: "missing-meta-description", normalizedCheck: { ...check, label: "Meta Description Missing" } };
+        if (d.includes("short")) return { key: "meta-description-below-70-chars", normalizedCheck: { ...check, label: "Meta Description Too Short" } };
+        if (d.includes("long")) return { key: "meta-description-over-155-chars", normalizedCheck: { ...check, label: "Meta Description Too Long" } };
+      }
+      if (check.id === "status") {
+        if (d.includes("404")) return { key: "response-404", normalizedCheck: { ...check, label: "404 Not Found" } };
+        if (/\b4\d\d\b/.test(d)) return { key: "response-4xx", normalizedCheck: { ...check, label: "4xx Client Error" } };
+        if (/\b5\d\d\b/.test(d)) return { key: "response-5xx", normalizedCheck: { ...check, label: "5xx Server Error" } };
+        if (d.includes("301")) return { key: "redirect-301", normalizedCheck: { ...check, label: "301 Permanent Redirect" } };
+        if (/\b3\d\d\b/.test(d)) return { key: "redirect-3xx-temporary", normalizedCheck: { ...check, label: "3xx Redirect" } };
+      }
+      if (check.id === "redirect-followed" || check.id === "redirected-internal-links") {
+        if (d.includes("301")) return { key: "redirect-301", normalizedCheck: { ...check, label: "301 Permanent Redirect" } };
+        return { key: "redirect-3xx-temporary", normalizedCheck: { ...check, label: "3xx Redirect" } };
+      }
+      return { key: check.id, normalizedCheck: check };
+    };
+
+    const issueMap = new Map<string, { key: string; check: CheckResult; urls: string[] }>();
     for (const page of completed) {
       if (!page.result) continue;
       for (const check of page.result.checks || []) {
         if (check.status === "fail" || check.status === "warn") {
-          const key = check.id;
+          const { key, normalizedCheck } = normalizeIssueBucket(check);
           if (!issueMap.has(key)) {
-            issueMap.set(key, { check, urls: [] });
+            issueMap.set(key, { key, check: normalizedCheck, urls: [] });
           }
-          issueMap.get(key)!.urls.push(page.url);
+          const bucket = issueMap.get(key)!;
+          if (!bucket.urls.includes(page.url)) {
+            bucket.urls.push(page.url);
+          }
         }
       }
     }
@@ -786,14 +815,14 @@ export function CrawlResultsView({
               {isCrawling ? "Waiting for results..." : "No issues found across audited pages."}
             </div>
           )}
-          {issues.map(({ check, urls: issueUrls }) => {
-            const isExpanded = expandedIssue === check.id;
+          {issues.map(({ key: issueKey, check, urls: issueUrls }) => {
+            const isExpanded = expandedIssue === issueKey;
             const statusMeta = STATUS_META[check.status];
             const catMeta = CATEGORY_META[check.category as keyof typeof CATEGORY_META] || { label: check.category, color: "text-slate-700", bg: "bg-slate-50", icon: "Info" };
             return (
-              <div key={check.id} className="rounded-xl border border-slate-200 overflow-hidden">
+              <div key={issueKey} className="rounded-xl border border-slate-200 overflow-hidden">
                 <button
-                  onClick={() => setExpandedIssue(isExpanded ? null : check.id)}
+                  onClick={() => setExpandedIssue(isExpanded ? null : issueKey)}
                   className="w-full flex items-center gap-3 p-3 hover:bg-slate-50 transition-colors text-left"
                 >
                   {isExpanded ? (
@@ -818,6 +847,25 @@ export function CrawlResultsView({
                     <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-lg">
                       {issueUrls.length} URL{issueUrls.length !== 1 ? "s" : ""}
                     </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        downloadCsv(
+                          `${safeName}-${issueKey}-urls.csv`,
+                          generateSingleIssueUrlsCsv(
+                            issueKey,
+                            check.label,
+                            issueUrls.map((u) => ({ url: u, detail: check.detail }))
+                          )
+                        );
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition shadow-xs cursor-pointer"
+                      title="Export URLs for this issue"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>Export CSV</span>
+                    </button>
                     <button
                       type="button"
                       onClick={(e) => {

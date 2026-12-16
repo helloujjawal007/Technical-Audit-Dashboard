@@ -78,6 +78,28 @@ interface SemrushIssuesTableProps {
   onToggleResolve?: (checkId: string) => void;
 }
 
+function getGranularLabel(check: CheckResult): string {
+  const d = (check.detail || "").toLowerCase();
+  if (check.id === "title") {
+    if (d.includes("missing")) return "Title Missing";
+    if (d.includes("short")) return "Title Too Short (< 30 chars)";
+    if (d.includes("long")) return "Title Too Long (> 60 chars)";
+  }
+  if (check.id === "meta-description") {
+    if (d.includes("missing")) return "Meta Description Missing";
+    if (d.includes("short")) return "Meta Description Too Short";
+    if (d.includes("long")) return "Meta Description Too Long";
+  }
+  if (check.id === "status") {
+    if (d.includes("404")) return "404 Not Found";
+    if (/\b4\d\d\b/.test(d)) return "4xx Client Error";
+    if (/\b5\d\d\b/.test(d)) return "5xx Server Error";
+    if (d.includes("301")) return "301 Permanent Redirect";
+    if (/\b3\d\d\b/.test(d)) return "3xx Redirect";
+  }
+  return check.label;
+}
+
 export function SemrushIssuesTable({
   result,
   url,
@@ -97,7 +119,8 @@ export function SemrushIssuesTable({
     const checks = result.checks || [];
     return checks
       .filter((c) => c.status === "fail" || c.status === "warn" || c.status === "info")
-      .map((check) => {
+      .map((rawCheck) => {
+        const check = { ...rawCheck, label: getGranularLabel(rawCheck) };
         const guidance = getIssueGuidance(check);
         const severity: "error" | "warning" | "notice" =
           check.status === "fail"
@@ -452,6 +475,28 @@ export function SemrushIssuesTable({
                                 <CheckCircle2 className="w-4 h-4" />
                               </button>
                             )}
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const host = (() => {
+                                  try { return new URL(url).hostname; } catch { return "site"; }
+                                })();
+                                downloadCsv(
+                                  `${host}-${check.id}-urls.csv`,
+                                  generateSingleIssueUrlsCsv(
+                                    check.id,
+                                    check.label,
+                                    affectedUrls.map((u) => ({ url: u, detail: check.detail }))
+                                  )
+                                );
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition cursor-pointer"
+                              title="Export affected URLs for this issue"
+                            >
+                              <Download className="w-3 h-3" />
+                              <span>Export CSV</span>
+                            </button>
 
                             <button
                               type="button"
