@@ -233,10 +233,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       if (event === "SIGNED_IN") {
-        setIsRecovery(false);
-        try {
-          sessionStorage.removeItem(RECOVERY_STORAGE_KEY);
-        } catch { /* ignore */ }
+        // Preserve active recovery state if this SIGNED_IN was triggered by a recovery link or recovery OTP
+        const stillInRecovery = checkIsRecovery();
+        if (!stillInRecovery) {
+          setIsRecovery(false);
+          try {
+            sessionStorage.removeItem(RECOVERY_STORAGE_KEY);
+          } catch { /* ignore */ }
+        } else {
+          setIsRecovery(true);
+        }
         if (checkIsEmailVerifiedRedirect()) {
           setEmailVerifiedWelcome(true);
         }

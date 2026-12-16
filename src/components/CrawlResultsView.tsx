@@ -9,6 +9,7 @@ import { CopyButton } from "@/components/CopyButton";
 import { ScoreGauge } from "@/components/ScoreGauge";
 import { SemrushFixModal } from "@/components/semrush/SemrushFixModal";
 import { getIssueGuidance, type SemrushBottleneck } from "@/components/semrush/semrushTypes";
+import { ScreamingFrogExplorer } from "@/components/crawl/ScreamingFrogExplorer";
 
 interface CrawlResultsViewProps {
   pages: CrawlPageResult[];
@@ -21,7 +22,7 @@ interface CrawlResultsViewProps {
   onOpenStealthQueue?: () => void;
 }
 
-type ViewMode = "urls" | "issues" | "duplicates-missing" | "client-report";
+type ViewMode = "urls" | "screaming-frog" | "issues" | "duplicates-missing" | "client-report";
 
 type IssueGuidance = { explanation: string; fix: string };
 
@@ -61,6 +62,7 @@ export function CrawlResultsView({
   const [filter, setFilter] = useState<"all" | "completed" | "failed" | "warnings">("all");
   const [viewMode, setViewMode] = useState<ViewMode>("urls");
   const [expandedIssue, setExpandedIssue] = useState<string | null>(null);
+  const [expandedIssueInlinks, setExpandedIssueInlinks] = useState<string | null>(null);
   const [fixBottleneck, setFixBottleneck] = useState<SemrushBottleneck | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -258,11 +260,64 @@ export function CrawlResultsView({
     });
   }, [completed]);
 
+  // Build Inlinks map across all crawled pages (targetUrlKey -> source pages linking to it)
+  const normalizeLinkKey = (rawUrl: string) => {
+    try {
+      const u = new URL(rawUrl);
+      u.hash = "";
+      const path = u.pathname.length > 1 ? u.pathname.replace(/\/+$/, "") : u.pathname;
+      return `${u.protocol.toLowerCase()}//${u.host.toLowerCase()}${path}${u.search}`;
+    } catch {
+      return rawUrl.split("#")[0].replace(/\/+$/, "");
+    }
+  };
+
+  const inlinksMap = useMemo(() => {
+    const map = new Map<string, Array<{ sourceUrl: string; anchorText: string }>>();
+    const seenPairs = new Set<string>();
+
+    for (const page of completed) {
+      if (!page.result?.links) continue;
+      for (const link of page.result.links) {
+        if (!link.href) continue;
+        let resolvedHref = link.href;
+        try {
+          resolvedHref = new URL(link.href, page.url).href;
+        } catch {
+          continue;
+        }
+        const targetKey = normalizeLinkKey(resolvedHref);
+        const pairKey = `${page.url}|||${targetKey}`;
+        if (seenPairs.has(pairKey)) continue;
+        seenPairs.add(pairKey);
+
+        if (!map.has(targetKey)) map.set(targetKey, []);
+        map.get(targetKey)!.push({
+          sourceUrl: page.url,
+          anchorText: (link.text || "").trim(),
+        });
+      }
+    }
+    return map;
+  }, [completed]);
+
   const getIssueExportRows = (): string[][] => [
-    ["Issue", "Status", "Category", "What it means", "How to fix", "Affected URL"],
+    ["Issue", "Status", "Category", "What it means", "How to fix", "Affected URL", "Inlinks Count", "Inlinks (Source URLs)"],
     ...issues.flatMap(({ check, urls: issueUrls }) => {
       const guidance = guidanceFor(check);
-      return issueUrls.map((url) => [check.label, check.status, check.category, guidance.explanation, guidance.fix, url]);
+      return issueUrls.map((url) => {
+        const inlinks = inlinksMap.get(normalizeLinkKey(url)) || [];
+        return [
+          check.label,
+          check.status,
+          check.category,
+          guidance.explanation,
+          guidance.fix,
+          url,
+          String(inlinks.length),
+          inlinks.slice(0, 25).map((i) => i.sourceUrl).join(" | "),
+        ];
+      });
     }),
   ];
 
@@ -525,6 +580,15 @@ export function CrawlResultsView({
             Duplicates & Missing ({duplicatesAnalysis.totalDuplicatePages + missingsAnalysis.totalMissingPages})
           </button>
           <button
+            onClick={() => setViewMode("screaming-frog")}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
+              viewMode === "screaming-frog" ? "bg-white text-emerald-700 shadow-sm" : "text-slate-500 hover:text-slate-700"
+            }`}
+          >
+            <Search className="w-3.5 h-3.5" />
+            Spider Explorer
+          </button>
+          <button
             onClick={() => setViewMode("client-report")}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
               viewMode === "client-report" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500 hover:text-slate-700"
@@ -535,6 +599,10 @@ export function CrawlResultsView({
           </button>
         </div>
       </div>
+
+      {viewMode === "screaming-frog" && (
+        <ScreamingFrogExplorer pages={pages} baseUrl={baseUrl} />
+      )}
 
       {/* Client-Ready Report (7 Sections + Quick Wins Prioritized) */}
       {viewMode === "client-report" && completed.length > 0 && (
@@ -782,19 +850,72 @@ export function CrawlResultsView({
                       </div>
                     </div>
                     <div className="p-3 space-y-1.5">
-                      {issueUrls.map((url) => (
-                        <div key={url} className="flex items-center gap-2 text-sm">
-                          <a
-                            href={url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-blue-600 hover:text-blue-800 hover:underline truncate flex-1 min-w-0"
-                          >
-                            {url}
-                          </a>
-                          <CopyButton text={url} />
-                        </div>
-                      ))}
+                      {issueUrls.map((url) => {
+                        const inlinks = inlinksMap.get(normalizeLinkKey(url)) || [];
+                        const inlinkRowKey = `${check.id}|||${url}`;
+                        const isInlinksOpen = expandedIssueInlinks === inlinkRowKey;
+                        return (
+                          <div key={url} className="rounded-lg bg-white/80 border border-slate-200/70 px-2.5 py-1.5">
+                            <div className="flex items-center gap-2 text-sm">
+                              <a
+                                href={url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-blue-600 hover:text-blue-800 hover:underline truncate flex-1 min-w-0"
+                              >
+                                {url}
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => setExpandedIssueInlinks(isInlinksOpen ? null : inlinkRowKey)}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                                  inlinks.length > 0
+                                    ? "bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200/70"
+                                    : "bg-slate-100 text-slate-400"
+                                }`}
+                                title="View internal pages linking to this URL (Inlinks)"
+                              >
+                                {isInlinksOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                                <span>{inlinks.length} Inlink{inlinks.length === 1 ? "" : "s"}</span>
+                              </button>
+                              <CopyButton text={url} />
+                            </div>
+                            {isInlinksOpen && (
+                              <div className="mt-2 pt-2 border-t border-slate-100 pl-3 space-y-1">
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                  Inlinks (Pages linking to this URL)
+                                </p>
+                                {inlinks.length === 0 ? (
+                                  <p className="text-xs text-slate-400 italic">
+                                    No internal inlinks found among crawled pages.
+                                  </p>
+                                ) : (
+                                  <div className="max-h-40 overflow-y-auto space-y-1">
+                                    {inlinks.map((inlink) => (
+                                      <div key={`${inlink.sourceUrl}-${inlink.anchorText}`} className="flex items-center gap-2 text-xs">
+                                        <a
+                                          href={inlink.sourceUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="text-slate-700 hover:text-indigo-700 hover:underline font-mono truncate flex-1 min-w-0"
+                                        >
+                                          {inlink.sourceUrl}
+                                        </a>
+                                        {inlink.anchorText && (
+                                          <span className="text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded truncate max-w-[180px]">
+                                            "{inlink.anchorText}"
+                                          </span>
+                                        )}
+                                        <CopyButton text={inlink.sourceUrl} />
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 )}

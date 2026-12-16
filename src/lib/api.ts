@@ -4,7 +4,7 @@
  */
 
 import { supabaseUrl, supabaseAnonKey } from "@/lib/supabase";
-import type { RedirectExtractionResult, SitemapExtractionResult } from "@/types";
+import type { MetaExtractionResult, RedirectExtractionResult, SitemapExtractionResult } from "@/types";
 
 export async function extractSitemapApi(params: {
   sitemapUrl?: string;
@@ -26,6 +26,16 @@ export async function extractRedirectsApi(params: {
   maxPages?: number;
 }): Promise<RedirectExtractionResult> {
   return await invokeEdgeFunction<RedirectExtractionResult>("extract-redirects", {
+    method: "POST",
+    body: params,
+  });
+}
+
+export async function extractMetaApi(params: {
+  urls: string[];
+  maxUrls?: number;
+}): Promise<MetaExtractionResult> {
+  return await invokeEdgeFunction<MetaExtractionResult>("extract-meta", {
     method: "POST",
     body: params,
   });

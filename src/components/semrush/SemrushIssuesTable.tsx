@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, Fragment } from "react";
 import {
   Search,
   X,
@@ -9,9 +9,66 @@ import {
   Download,
   CheckCircle2,
   ListFilter,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Check,
+  ExternalLink,
 } from "lucide-react";
-import type { AuditResult } from "@/types";
+import type { AuditResult, CheckResult } from "@/types";
 import { getIssueGuidance, type SemrushBottleneck } from "./semrushTypes";
+import { csvEscape, downloadCsv, generateSingleIssueUrlsCsv, downloadMultiTabWorkbook, type WorkbookSheet } from "@/lib/csv";
+
+function extractAffectedUrlsForCheck(check: CheckResult, result: AuditResult, pageUrl: string): string[] {
+  const urls = new Set<string>();
+  const addIfUrl = (u?: string | null) => {
+    if (!u) return;
+    const trimmed = u.trim();
+    if (/^https?:\/\//i.test(trimmed)) urls.add(trimmed);
+    else if (trimmed.startsWith("/")) {
+      try { urls.add(new URL(trimmed, pageUrl).href); } catch { /* ignore */ }
+    }
+  };
+
+  if (check.id === "broken-links") {
+    for (const l of result.internalLinkStatuses || []) {
+      if ((l.status ?? 0) === 0 || (l.status ?? 0) >= 400) addIfUrl(l.href);
+    }
+  } else if (check.id === "redirected-internal-links" || check.id === "redirect-chain" || check.id === "redirect-followed") {
+    for (const l of result.internalLinkStatuses || []) {
+      if (l.redirect || ((l.status ?? 0) >= 300 && (l.status ?? 0) < 400)) addIfUrl(l.href);
+    }
+    for (const u of result.redirectChain || []) addIfUrl(u);
+  } else if (check.id === "img-alt" || check.id === "a11y-img-alt") {
+    for (const img of result.images || []) {
+      if (!img.alt && img.src) addIfUrl(img.src);
+    }
+  } else if (check.id === "cls-image-dimensions" || check.id === "perf-img-dims") {
+    for (const img of result.images || []) {
+      if ((!img.width || !img.height) && img.src) addIfUrl(img.src);
+    }
+  } else if (check.id === "external-nofollow") {
+    for (const l of result.linkAnalysis?.external || []) {
+      if (!l.rel.includes("nofollow") && !l.rel.includes("sponsored") && !l.rel.includes("ugc")) {
+        addIfUrl(l.href);
+      }
+    }
+  } else if (check.id === "internal-nofollow-trap") {
+    for (const l of result.linkAnalysis?.internal || []) {
+      if (l.rel.includes("nofollow")) addIfUrl(l.href);
+    }
+  }
+
+  if (check.value) {
+    for (const line of check.value.split(/[\n,]+/)) {
+      const t = line.trim();
+      if (/^https?:\/\//i.test(t)) urls.add(t);
+    }
+  }
+
+  if (urls.size === 0) urls.add(pageUrl);
+  return Array.from(urls);
+}
 
 interface SemrushIssuesTableProps {
   result: AuditResult;
@@ -31,6 +88,9 @@ export function SemrushIssuesTable({
   const [severityFilter, setSeverityFilter] = useState<"all" | "errors" | "warnings" | "notices">("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [expandedIssueId, setExpandedIssueId] = useState<string | null>(null);
+  const [copiedIssueId, setCopiedIssueId] = useState<string | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
 
   // Filter issues into actionable items (errors, warnings, notices)
   const allIssues = useMemo(() => {
@@ -48,7 +108,7 @@ export function SemrushIssuesTable({
         return {
           check,
           guidance,
-          affectedUrls: [url],
+          affectedUrls: extractAffectedUrlsForCheck(check, result, url),
           severity,
         };
       })
@@ -59,7 +119,7 @@ export function SemrushIssuesTable({
         }
         return b.guidance.impactBoost - a.guidance.impactBoost;
       });
-  }, [result.checks, url]);
+  }, [result, url]);
 
   const errorCount = allIssues.filter((i) => i.severity === "error").length;
   const warnCount = allIssues.filter((i) => i.severity === "warning").length;
@@ -91,23 +151,51 @@ export function SemrushIssuesTable({
 
   // Export CSV
   const handleExportCsv = () => {
-    const headers = ["Issue", "Severity", "Category", "Detail", "Impact Boost", "Affected URL"];
+    const headers = ["Issue", "Severity", "Category", "Detail", "Impact Boost", "Affected URLs"];
     const rows = filteredIssues.map((i) => [
       i.check.label,
       i.severity,
       i.check.category,
       i.check.detail,
       `+${i.guidance.impactBoost}%`,
-      url,
+      i.affectedUrls.join(" | "),
     ]);
-    const escape = (val: string) => `"${val.replace(/"/g, '""')}"`;
-    const csvContent = [headers, ...rows].map((r) => r.map(escape).join(",")).join("\n");
+    const csvContent = [headers, ...rows].map((r) => r.map(csvEscape).join(",")).join("\r\n");
+    downloadCsv(`semrush-issues-${new URL(url).hostname}.csv`, csvContent);
+  };
 
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([csvContent], { type: "text/csv;charset=utf-8" }));
-    link.download = `semrush-issues-${new URL(url).hostname}.csv`;
-    link.click();
-    URL.revokeObjectURL(link.href);
+  // Export Multi-Tab Excel Workbook (one tab per issue with proper tab names)
+  const handleExportMultiTab = () => {
+    const sheets: WorkbookSheet[] = [
+      {
+        name: "Issues Overview",
+        headers: ["Issue", "Severity", "Category", "Detail", "Impact Boost", "URLs Affected"],
+        rows: filteredIssues.map((i) => [
+          i.check.label,
+          i.severity,
+          i.check.category,
+          i.check.detail,
+          `+${i.guidance.impactBoost}%`,
+          i.affectedUrls.length,
+        ]),
+      },
+      ...filteredIssues.map((i) => ({
+        name: i.check.label,
+        headers: ["Affected URL", "Issue", "Severity", "Category", "Detail", "How To Fix"],
+        rows: i.affectedUrls.map((u) => [
+          u,
+          i.check.label,
+          i.severity,
+          i.check.category,
+          i.check.detail,
+          i.guidance.howToFix,
+        ]),
+      })),
+    ];
+    const host = (() => {
+      try { return new URL(url).hostname; } catch { return "site"; }
+    })();
+    downloadMultiTabWorkbook(`${host}-issues-by-tab.xls`, sheets);
   };
 
   return (
@@ -181,15 +269,28 @@ export function SemrushIssuesTable({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            disabled={filteredIssues.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs shadow-xs transition disabled:opacity-50 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5 text-slate-500" />
-            <span>Export Issues CSV</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={filteredIssues.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs shadow-xs transition disabled:opacity-50 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-slate-500" />
+              <span>Export Issues CSV</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportMultiTab}
+              disabled={filteredIssues.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition disabled:opacity-50 cursor-pointer"
+              title="Download an Excel workbook with one named tab per issue"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export Multi-Tab (.xls)</span>
+            </button>
+          </div>
         </div>
 
         {/* Search & Category Filter Row */}
@@ -254,106 +355,206 @@ export function SemrushIssuesTable({
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {filteredIssues.map((item) => {
-                  const { check, guidance, severity } = item;
+                  const { check, guidance, severity, affectedUrls } = item;
                   const isResolved = resolvedIds?.has(check.id);
+                  const isExpanded = expandedIssueId === check.id;
+                  const isAllCopied = copiedIssueId === check.id;
 
                   return (
-                    <tr
-                      key={check.id}
-                      className={`hover:bg-slate-50/80 transition-colors ${
-                        isResolved ? "bg-emerald-50/30 text-slate-400" : ""
-                      }`}
-                    >
-                      {/* Issue name & detail */}
-                      <td className="py-3 px-4 min-w-[280px]">
-                        <div className="flex items-start gap-2.5">
-                          <div className="mt-0.5 flex-shrink-0">
-                            {severity === "error" ? (
-                              <XCircle className="w-4 h-4 text-rose-500" />
-                            ) : severity === "warning" ? (
-                              <AlertTriangle className="w-4 h-4 text-amber-500" />
-                            ) : (
-                              <Info className="w-4 h-4 text-sky-500" />
-                            )}
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={`font-bold ${
-                                  isResolved ? "line-through text-slate-400" : "text-slate-900"
-                                }`}
-                              >
-                                {check.label}
-                              </span>
-                              {isResolved && (
-                                <span className="text-[10px] font-black uppercase px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800">
-                                  Resolved
-                                </span>
+                    <Fragment key={check.id}>
+                      <tr
+                        onClick={() => setExpandedIssueId(isExpanded ? null : check.id)}
+                        className={`hover:bg-slate-50/80 transition-colors cursor-pointer ${
+                          isResolved ? "bg-emerald-50/30 text-slate-400" : ""
+                        } ${isExpanded ? "bg-indigo-50/40" : ""}`}
+                      >
+                        {/* Issue name & detail */}
+                        <td className="py-3 px-4 min-w-[280px]">
+                          <div className="flex items-start gap-2.5">
+                            <div className="mt-0.5 flex-shrink-0 text-slate-400">
+                              {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                            </div>
+                            <div className="mt-0.5 flex-shrink-0">
+                              {severity === "error" ? (
+                                <XCircle className="w-4 h-4 text-rose-500" />
+                              ) : severity === "warning" ? (
+                                <AlertTriangle className="w-4 h-4 text-amber-500" />
+                              ) : (
+                                <Info className="w-4 h-4 text-sky-500" />
                               )}
                             </div>
-                            <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed max-w-xl">
-                              {check.detail}
-                            </p>
+                            <div>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span
+                                  className={`font-bold ${
+                                    isResolved ? "line-through text-slate-400" : "text-slate-900"
+                                  }`}
+                                >
+                                  {check.label}
+                                </span>
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600">
+                                  {affectedUrls.length} URL{affectedUrls.length !== 1 ? "s" : ""}
+                                </span>
+                                {isResolved && (
+                                  <span className="text-[10px] font-black uppercase px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800">
+                                    Resolved
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed max-w-xl">
+                                {check.detail}
+                              </p>
+                            </div>
                           </div>
-                        </div>
-                      </td>
+                        </td>
 
-                      {/* Severity Badge */}
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        <span
-                          className={`inline-block text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${
-                            severity === "error"
-                              ? "bg-rose-100 text-rose-800"
-                              : severity === "warning"
-                              ? "bg-amber-100 text-amber-800"
-                              : "bg-sky-100 text-sky-800"
-                          }`}
-                        >
-                          {severity}
-                        </span>
-                      </td>
+                        {/* Severity Badge */}
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span
+                            className={`inline-block text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${
+                              severity === "error"
+                                ? "bg-rose-100 text-rose-800"
+                                : severity === "warning"
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-sky-100 text-sky-800"
+                            }`}
+                          >
+                            {severity}
+                          </span>
+                        </td>
 
-                      {/* Category */}
-                      <td className="py-3 px-3 whitespace-nowrap text-[11px] font-semibold text-slate-500">
-                        {check.category}
-                      </td>
+                        {/* Category */}
+                        <td className="py-3 px-3 whitespace-nowrap text-[11px] font-semibold text-slate-500">
+                          {check.category}
+                        </td>
 
-                      {/* Score Boost */}
-                      <td className="py-3 px-3 whitespace-nowrap text-center">
-                        <span className="inline-block text-[11px] font-extrabold text-emerald-600 bg-emerald-50 border border-emerald-200/60 px-2 py-0.5 rounded-lg">
-                          +{guidance.impactBoost}%
-                        </span>
-                      </td>
+                        {/* Score Boost */}
+                        <td className="py-3 px-3 whitespace-nowrap text-center">
+                          <span className="inline-block text-[11px] font-extrabold text-emerald-600 bg-emerald-50 border border-emerald-200/60 px-2 py-0.5 rounded-lg">
+                            +{guidance.impactBoost}%
+                          </span>
+                        </td>
 
-                      {/* Action */}
-                      <td className="py-3 px-3 whitespace-nowrap text-center">
-                        <div className="inline-flex items-center gap-1.5">
-                          {onToggleResolve && (
+                        {/* Action */}
+                        <td className="py-3 px-3 whitespace-nowrap text-center" onClick={(e) => e.stopPropagation()}>
+                          <div className="inline-flex items-center gap-1.5">
+                            {onToggleResolve && (
+                              <button
+                                type="button"
+                                onClick={() => onToggleResolve(check.id)}
+                                className={`p-1.5 rounded-lg transition cursor-pointer ${
+                                  isResolved
+                                    ? "text-emerald-700 bg-emerald-100 hover:bg-emerald-200"
+                                    : "text-slate-400 hover:text-emerald-600 hover:bg-emerald-50"
+                                }`}
+                                title={isResolved ? "Mark pending" : "Mark resolved"}
+                              >
+                                <CheckCircle2 className="w-4 h-4" />
+                              </button>
+                            )}
+
                             <button
                               type="button"
-                              onClick={() => onToggleResolve(check.id)}
-                              className={`p-1.5 rounded-lg transition cursor-pointer ${
-                                isResolved
-                                  ? "text-emerald-700 bg-emerald-100 hover:bg-emerald-200"
-                                  : "text-slate-400 hover:text-emerald-600 hover:bg-emerald-50"
-                              }`}
-                              title={isResolved ? "Mark pending" : "Mark resolved"}
+                              onClick={() => onOpenFixModal(item)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white font-bold text-xs shadow-xs transition active:scale-95 cursor-pointer"
                             >
-                              <CheckCircle2 className="w-4 h-4" />
+                              <Wrench className="w-3 h-3" />
+                              <span>Why & Fix</span>
                             </button>
-                          )}
+                          </div>
+                        </td>
+                      </tr>
 
-                          <button
-                            type="button"
-                            onClick={() => onOpenFixModal(item)}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white font-bold text-xs shadow-xs transition active:scale-95 cursor-pointer"
-                          >
-                            <Wrench className="w-3 h-3" />
-                            <span>Why & Fix</span>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
+                      {isExpanded && (
+                        <tr className="bg-slate-50/90">
+                          <td colSpan={5} className="px-6 py-3.5 border-t border-slate-100">
+                            <div className="space-y-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-xs font-bold text-slate-700">
+                                  Affected URLs ({affectedUrls.length})
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      navigator.clipboard.writeText(affectedUrls.join("\n"));
+                                      setCopiedIssueId(check.id);
+                                      setTimeout(() => setCopiedIssueId(null), 2000);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer"
+                                  >
+                                    {isAllCopied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                                    {isAllCopied ? "Copied All" : "Copy All URLs"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const host = (() => {
+                                        try { return new URL(url).hostname; } catch { return "site"; }
+                                      })();
+                                      downloadCsv(
+                                        `${host}-${check.id}-urls.csv`,
+                                        generateSingleIssueUrlsCsv(
+                                          check.id,
+                                          check.label,
+                                          affectedUrls.map((u) => ({ url: u, detail: check.detail }))
+                                        )
+                                      );
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                                  >
+                                    <Download className="w-3 h-3" />
+                                    Export URLs CSV
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
+                                {affectedUrls.map((affectedUrl) => (
+                                  <div key={affectedUrl} className="px-3 py-2 flex items-center justify-between gap-2">
+                                    <a
+                                      href={affectedUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="text-xs font-medium text-indigo-700 hover:underline truncate"
+                                    >
+                                      {affectedUrl}
+                                    </a>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          navigator.clipboard.writeText(affectedUrl);
+                                          setCopiedUrl(affectedUrl);
+                                          setTimeout(() => setCopiedUrl(null), 2000);
+                                        }}
+                                        className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-700 cursor-pointer"
+                                        title="Copy URL"
+                                      >
+                                        {copiedUrl === affectedUrl ? (
+                                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                        ) : (
+                                          <Copy className="w-3.5 h-3.5" />
+                                        )}
+                                      </button>
+                                      <a
+                                        href={affectedUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-indigo-600"
+                                        title="Open URL"
+                                      >
+                                        <ExternalLink className="w-3.5 h-3.5" />
+                                      </a>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })}
               </tbody>

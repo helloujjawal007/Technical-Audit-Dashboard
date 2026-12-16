@@ -23,6 +23,7 @@ import type { SitemapExtractionResult } from "@/types";
 
 interface SitemapExtractorProps {
   onSendToBatchAudit?: (urls: string[]) => void;
+  onExtractMetaForUrls?: (urls: string[]) => void;
   onAuditSinglePage?: (url: string) => void;
   initialUrl?: string;
   onClose?: () => void;
@@ -31,6 +32,7 @@ interface SitemapExtractorProps {
 
 export function SitemapExtractor({
   onSendToBatchAudit,
+  onExtractMetaForUrls,
   onAuditSinglePage,
   initialUrl = "",
   onClose,
@@ -240,6 +242,15 @@ export function SitemapExtractor({
       : result?.urlStrings || [];
     if (list.length > 0 && onSendToBatchAudit) {
       onSendToBatchAudit(list);
+    }
+  };
+
+  const handleSendToMeta = () => {
+    const list = selectedUrls.size > 0
+      ? result?.urlStrings.filter((u) => selectedUrls.has(u)) || []
+      : result?.urlStrings || [];
+    if (list.length > 0 && onExtractMetaForUrls) {
+      onExtractMetaForUrls(list);
     }
   };
 
@@ -487,6 +498,18 @@ export function SitemapExtractor({
                 <Download className="w-3.5 h-3.5 text-slate-500" />
                 <span>Export CSV</span>
               </button>
+
+              {onExtractMetaForUrls && (
+                <button
+                  type="button"
+                  onClick={handleSendToMeta}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm shadow-indigo-500/20 transition active:scale-95 cursor-pointer"
+                  title="Extract Title, Meta Description & H1 for selected URLs"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Extract Title / Meta / H1</span>
+                </button>
+              )}
 
               {onSendToBatchAudit && (
                 <button

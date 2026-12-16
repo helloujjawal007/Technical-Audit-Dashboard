@@ -447,6 +447,14 @@ export async function generateAuditPdfOnDisk(options: GeneratePdfOptions): Promi
     report.detailedFindings.slice(0, 22).forEach((issue, idx) => {
       drawIssueCard(issue, String(idx + 1));
     });
+    if (report.detailedFindings.length > 22) {
+      drawParagraph(
+        `Note: Showing top 22 of ${report.detailedFindings.length} findings. Export the full CSV report from the dashboard for the complete URL-level breakdown.`,
+        8,
+        94,
+        slateText
+      );
+    }
   }
 
   // ==================== 4. CRITICAL ISSUES REQUIRING IMMEDIATE ATTENTION ====================
@@ -454,10 +462,18 @@ export async function generateAuditPdfOnDisk(options: GeneratePdfOptions): Promi
   if (report.criticalIssues.length === 0) {
     drawParagraph("Zero High-Priority critical issues detected on the audited pages.", 8.8, 94, emeraldGreen);
   } else {
-    report.criticalIssues.forEach((issue, idx) => {
+    report.criticalIssues.slice(0, 20).forEach((issue, idx) => {
       const line = `${idx + 1}. ${issue.issueName} [${issue.isQuickWin ? "QUICK WIN" : "ENGINEERING"}] - Affects ${issue.affectedUrlsCount} URL(s): ${issue.recommendedSolution}`;
       drawParagraph(line, 8.2, 95, darkNavy);
     });
+    if (report.criticalIssues.length > 20) {
+      drawParagraph(
+        `Note: Showing top 20 of ${report.criticalIssues.length} critical issues. See CSV exports for full list.`,
+        8,
+        95,
+        slateText
+      );
+    }
   }
 
   // ==================== 5. RECOMMENDED FIXES AND ACTION PLAN (QUICK WINS FIRST) ====================

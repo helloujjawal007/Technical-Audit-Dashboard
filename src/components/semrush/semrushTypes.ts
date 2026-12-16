@@ -1,4 +1,5 @@
 import type { CheckResult, AuditResult, CheckCategory } from "@/types";
+import { getIssueCatalogEntry } from "@/lib/issueCatalog";
 
 export type SemrushPillarId =
   | "crawlability"
@@ -274,8 +275,20 @@ export const SEMRUSH_GUIDANCE: Record<string, SemrushIssueGuidance> = {
 };
 
 export function getIssueGuidance(check: CheckResult): SemrushIssueGuidance {
-  if (SEMRUSH_GUIDANCE[check.id]) {
-    return SEMRUSH_GUIDANCE[check.id];
+  const catalogEntry = getIssueCatalogEntry(check.id);
+  const legacy = SEMRUSH_GUIDANCE[check.id];
+  if (catalogEntry) {
+    return {
+      whyItMatters: catalogEntry.whyItMatters,
+      howToFix: catalogEntry.howToFix,
+      codeSnippet: catalogEntry.codeSnippet ?? legacy?.codeSnippet,
+      snippetLanguage: catalogEntry.snippetLanguage ?? legacy?.snippetLanguage,
+      difficulty: catalogEntry.difficulty ?? legacy?.difficulty ?? "Easy (5 mins)",
+      impactBoost: catalogEntry.impactBoost ?? legacy?.impactBoost ?? (check.status === "fail" ? 5 : 2),
+    };
+  }
+  if (legacy) {
+    return legacy;
   }
   const isFail = check.status === "fail";
   return {

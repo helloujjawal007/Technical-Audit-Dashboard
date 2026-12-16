@@ -1,6 +1,16 @@
 import { createClient } from "@supabase/supabase-js";
 import { parseHTML } from "linkedom";
 import { safeFetchWithSsrfCheck } from "./ssrfValidator.js";
+import {
+  runAllSinglePageSfChecks,
+  runPageGraphAggregation,
+  normalizeCrawlUrl,
+  type CustomExtractionRule,
+  type CustomSearchRule,
+  type PageGraphNode,
+  type LinkEdge,
+} from "./checks/index.js";
+import { getIssueCatalogEntry } from "../src/lib/issueCatalog.js";
 
 export type NonAuditableReason = "client-rendered" | "waf-challenge" | "default-hosting" | "parked-domain";
 
@@ -323,6 +333,8 @@ interface AuditResult {
   redirectChain?: string[];
   urlStructure?: Record<string, unknown>;
   wwwConsistency?: Record<string, unknown>;
+  sfData?: Record<string, unknown>;
+  _sfLinks?: { targetUrl: string; anchorText: string; rel: string; isInternal: boolean }[];
 }
 
 function normalizeUrl(input: string): string {
@@ -1128,10 +1140,10 @@ async function fetchKeywordMetrics(keywords: string[]): Promise<KeywordMetric[]>
 }
 
 interface CustomAuditData {
-  pages: { url: string; title: string | null; description: string | null; h1: string[]; h2: string[]; canonical: string | null; robotsMeta: string | null }[];
+  pages: { url: string; h2: string[]; canonical: string | null; robotsMeta: string | null }[];
   missingAlt: { page: string; src: string }[];
   redirects: { source: string; target: string | null; status: number }[];
-  duplicates: { type: "title" | "description" | "h1"; value: string; pages: string[] }[];
+  duplicates: { type: "h2" | "canonical"; value: string; pages: string[] }[];
   trackingCodes: { type: string; id: string | null; pages: string[] }[];
   forms: { page: string; action: string; method: string }[];
 }
@@ -1208,13 +1220,10 @@ async function collectCustomAudit(urls: string[]): Promise<CustomAuditData> {
         if (!response.ok) continue;
         const html = await response.text();
         const { document: doc } = parseHTML(html);
-        const title = doc.querySelector("title")?.textContent?.trim() || null;
-        const description = doc.querySelector('meta[name="description"]')?.getAttribute("content")?.trim() || null;
-        const h1 = Array.from(doc.querySelectorAll("h1")).map((el) => el.textContent?.trim() || "").filter(Boolean);
         const h2 = Array.from(doc.querySelectorAll("h2")).map((el) => el.textContent?.trim() || "").filter(Boolean);
         const canonical = doc.querySelector('link[rel="canonical"]')?.getAttribute("href") || null;
         const robotsMeta = doc.querySelector('meta[name="robots"]')?.getAttribute("content") || null;
-        pages.push({ url, title, description, h1, h2, canonical, robotsMeta });
+        pages.push({ url, h2, canonical, robotsMeta });
         for (const image of Array.from(doc.querySelectorAll("img"))) if (!image.getAttribute("alt")?.trim()) missingAlt.push({ page: url, src: image.getAttribute("src") || "(image source missing)" });
         for (const form of Array.from(doc.querySelectorAll("form"))) forms.push({ page: url, action: form.getAttribute("action") || url, method: (form.getAttribute("method") || "GET").toUpperCase() });
         const scriptsText = Array.from(doc.querySelectorAll("script")).map((script) => `${script.getAttribute("src") || ""} ${script.textContent || ""}`).join(" ");
@@ -1229,12 +1238,11 @@ async function collectCustomAudit(urls: string[]): Promise<CustomAuditData> {
   };
   await Promise.all(Array.from({ length: Math.min(8, Math.max(1, urls.length)) }, () => scan()));
 
-  const duplicateMap = new Map<string, { type: "title" | "description" | "h1"; value: string; pages: string[] }>();
+  const duplicateMap = new Map<string, { type: "h2" | "canonical"; value: string; pages: string[] }>();
   for (const page of pages) {
     for (const item of [
-      { type: "title" as const, value: page.title },
-      { type: "description" as const, value: page.description },
-      ...page.h1.map((value) => ({ type: "h1" as const, value })),
+      { type: "canonical" as const, value: page.canonical },
+      ...page.h2.map((value) => ({ type: "h2" as const, value })),
     ]) {
       const value = item.value?.trim();
       if (!value) continue;
@@ -1263,6 +1271,11 @@ async function auditSinglePage(
   sitemapUrl: string | null,
   staging: boolean = false,
   auditDepth: string = "deep",
+  sfOptions?: {
+    customExtractionRules?: CustomExtractionRule[];
+    customSearchRules?: CustomSearchRule[];
+    userAgent?: string;
+  },
 ): Promise<AuditResult> {
   const parsed = new URL(targetUrl);
   const baseHostname = normalizeHostname(parsed.hostname);
@@ -1426,6 +1439,60 @@ async function auditSinglePage(
   }
 
   const { doc, text } = stripHtml(pageHtml);
+
+  // Run Screaming Frog parity checks on full DOM before header/footer/nav stripping
+  const sfDoc = parseHTML(pageHtml).document;
+  const fullAllLinks = Array.from(sfDoc.querySelectorAll("a[href]"));
+  const sfOutlinkEdges: { targetUrl: string; anchorText: string; rel: string; isInternal: boolean }[] = [];
+  for (const a of fullAllLinks.slice(0, 5000)) {
+    const rawHref = (a.getAttribute("href") || "").trim();
+    if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("mailto:") || rawHref.startsWith("tel:") || rawHref.startsWith("javascript:")) continue;
+    try {
+      const resolved = new URL(rawHref, finalResolvedUrl);
+      const isInternal = normalizeHostname(resolved.hostname) === baseHostname;
+      const imgAlt = a.querySelector("img")?.getAttribute("alt") || "";
+      sfOutlinkEdges.push({
+        targetUrl: normalizeCrawlUrl(resolved.href),
+        anchorText: (a.textContent || "").trim() || imgAlt.trim(),
+        rel: (a.getAttribute("rel") || "").toLowerCase(),
+        isInternal,
+      });
+    } catch {
+      // ignore invalid href
+    }
+  }
+
+  const sfResult = runAllSinglePageSfChecks(
+    {
+      url: targetUrl,
+      finalUrl: finalResolvedUrl,
+      statusCode: pageStatus,
+      statusText: pageOk ? "OK" : `HTTP ${pageStatus}`,
+      contentType: pageHeaders["content-type"] || "text/html",
+      html: pageHtml,
+      doc: sfDoc,
+      bodyText: text,
+      headers: pageHeaders,
+      responseTimeMs,
+      htmlSizeBytes,
+      redirectChain: fetchedRedirectChain,
+      redirectType:
+        fetchedRedirectChain.length > 1
+          ? pageStatus === 301 || pageStatus === 308
+            ? "permanent"
+            : "temporary"
+          : "none",
+      lastModified: pageHeaders["last-modified"] || null,
+      crawlTimestamp: new Date().toISOString(),
+    },
+    {
+      baseOrigin: parsed.origin,
+      robotsContent,
+      userAgent: sfOptions?.userAgent,
+      customExtractionRules: sfOptions?.customExtractionRules,
+      customSearchRules: sfOptions?.customSearchRules,
+    }
+  );
 
   // Parked or Inactive Domain Detection
   const lowerHtml = pageHtml.toLowerCase();
@@ -2843,6 +2910,52 @@ async function auditSinglePage(
     redirectChain: fetchedRedirectChain,
     urlStructure,
     wwwConsistency,
+    sfData: {
+      statusCode: pageStatus,
+      contentType: pageHeaders["content-type"] || "text/html",
+      indexability: sfResult.indexability,
+      indexabilityStatus: sfResult.indexabilityStatus,
+      titlePx: sfResult.titlePx,
+      descriptionPx: sfResult.descriptionPx,
+      metaKeywords: sfResult.metaKeywords,
+      canonicalType: sfResult.canonicalType,
+      directives: sfResult.directives,
+      wordCount: sfResult.wordCount,
+      textRatio: sfResult.textRatio,
+      contentHash: sfResult.contentHash,
+      simhashHex: sfResult.simhashHex,
+      fleschScore: sfResult.fleschScore,
+      isSoft404: sfResult.isSoft404,
+      hasLoremIpsum: sfResult.hasLoremIpsum,
+      isSpaShell: sfResult.isSpaShell,
+      crawlDepth: 0,
+      inlinksCount: 0,
+      uniqueInlinksCount: 0,
+      outlinksCount: sfOutlinkEdges.filter((e) => e.isInternal).length,
+      uniqueOutlinksCount: new Set(sfOutlinkEdges.filter((e) => e.isInternal).map((e) => e.targetUrl)).size,
+      externalOutlinksCount: sfOutlinkEdges.filter((e) => !e.isInternal).length,
+      linkScore: 100,
+      closestSimilarityMatch: null,
+      nearDuplicatesCount: 0,
+      lastModified: pageHeaders["last-modified"] || null,
+      redirectUrl: fetchedRedirectChain.length > 1 ? finalResolvedUrl : null,
+      redirectType:
+        fetchedRedirectChain.length > 1
+          ? pageStatus === 301 || pageStatus === 308
+            ? "permanent"
+            : "temporary"
+          : "none",
+      crawlTimestamp: new Date().toISOString(),
+      hreflangs: sfResult.hreflangs,
+      pagination: sfResult.pagination,
+      imageDetails: sfResult.imageDetails.slice(0, 200),
+      backgroundImages: sfResult.backgroundImages.slice(0, 50),
+      customExtractions: sfResult.customExtractions,
+      customSearchMatches: sfResult.customSearchMatches,
+      sfIssues: sfResult.sfIssues,
+      linksTruncated: fullAllLinks.length > 5000,
+    },
+    _sfLinks: sfOutlinkEdges,
   };
 }
 
@@ -2859,16 +2972,31 @@ export async function handleSeoAudit(body: Record<string, unknown>) {
 
   const auditDepth: string = typeof body.auditDepth === "string" ? body.auditDepth : "deep";
   const mode: string = typeof body.mode === "string" ? body.mode : (rawUrls.length > 1 ? "multiple" : "single");
+  const customExtractionRules = Array.isArray(body.customExtractionRules)
+    ? (body.customExtractionRules as CustomExtractionRule[])
+    : undefined;
+  const customSearchRules = Array.isArray(body.customSearchRules)
+    ? (body.customSearchRules as CustomSearchRule[])
+    : undefined;
+  const timeBudgetMs = typeof body.timeBudgetMs === "number" && body.timeBudgetMs > 5000
+    ? body.timeBudgetMs
+    : 315_000; // Leave ~45s buffer inside 360s Vercel maxDuration
 
   // Multi-URL batch handling with concurrent worker pool (concurrency: 12)
   if (rawUrls.length > 1 || (Array.isArray(body.urls) && mode === "multiple")) {
     const BATCH_CONCURRENCY = 12;
+    const batchStartTime = Date.now();
     const results: AuditResult[] = [];
     let nextIdx = 0;
     let rootError: unknown = null;
+    let budgetReached = false;
 
     const worker = async () => {
       while (nextIdx < rawUrls.length) {
+        if (Date.now() - batchStartTime >= timeBudgetMs) {
+          budgetReached = true;
+          break;
+        }
         const i = nextIdx++;
         const target = rawUrls[i];
         try {
@@ -2877,6 +3005,8 @@ export async function handleSeoAudit(body: Record<string, unknown>) {
             mode: "single",
             auditDepth,
             bypassCache: body.bypassCache,
+            customExtractionRules,
+            customSearchRules,
           });
           results.push(res as AuditResult);
         } catch (err) {
@@ -3082,6 +3212,126 @@ export async function handleSeoAudit(body: Record<string, unknown>) {
       orphanInboundUrls,
     };
 
+    // Run Screaming Frog Page Graph Aggregation (PageRank, BFS crawl depth, near-duplicates, hreflang reciprocity, canonical targets)
+    const graphNodes: PageGraphNode[] = results.map((r) => {
+      const sf = (r.sfData || {}) as Record<string, unknown>;
+      const srcUrl = r.url || rawUrls[0];
+      const normUrl = normalizeCrawlUrl(srcUrl);
+      const rawEdges = r._sfLinks || [];
+      const outlinks: LinkEdge[] = rawEdges.map((e) => ({
+        sourceUrl: normUrl,
+        targetUrl: e.targetUrl,
+        anchorText: e.anchorText,
+        rel: e.rel,
+        isInternal: e.isInternal,
+        position: "body",
+      }));
+      const simHex = typeof sf.simhashHex === "string" && sf.simhashHex ? BigInt(`0x${sf.simhashHex}`) : 0n;
+      return {
+        normalizedUrl: normUrl,
+        url: srcUrl,
+        statusCode: typeof sf.statusCode === "number" ? sf.statusCode : 200,
+        contentType: typeof sf.contentType === "string" ? sf.contentType : "text/html",
+        indexability: (sf.indexability === "Non-Indexable" ? "Non-Indexable" : "Indexable"),
+        indexabilityStatus: typeof sf.indexabilityStatus === "string" ? sf.indexabilityStatus : "Indexable",
+        title: r.title ?? null,
+        titlePx: typeof sf.titlePx === "number" ? sf.titlePx : 0,
+        description: r.description ?? null,
+        descriptionPx: typeof sf.descriptionPx === "number" ? sf.descriptionPx : 0,
+        h1: r.headings?.find((h) => h.level === 1)?.text ?? null,
+        h2s: (r.headings || []).filter((h) => h.level === 2).map((h) => h.text),
+        wordCount: typeof sf.wordCount === "number" ? sf.wordCount : 0,
+        textRatio: typeof sf.textRatio === "number" ? sf.textRatio : 0,
+        canonicalUrl: r.canonicalUrl ?? null,
+        contentHash: typeof sf.contentHash === "string" ? sf.contentHash : "",
+        simhash: simHex,
+        crawlDepth: 0,
+        inlinks: [],
+        outlinks,
+        externalOutlinksCount: typeof sf.externalOutlinksCount === "number" ? sf.externalOutlinksCount : 0,
+        linkScore: 0,
+        closestSimilarityMatch: null,
+        nearDuplicatesCount: 0,
+        redirectUrl: typeof sf.redirectUrl === "string" ? sf.redirectUrl : null,
+        redirectType: typeof sf.redirectType === "string" ? sf.redirectType : "none",
+        responseTimeMs: r.pageSpeed?.responseTimeMs ?? 0,
+        sizeBytes: r.pageSpeed?.htmlSizeBytes ?? 0,
+        lastModified: typeof sf.lastModified === "string" ? sf.lastModified : null,
+        crawlTimestamp: typeof sf.crawlTimestamp === "string" ? sf.crawlTimestamp : new Date().toISOString(),
+        hreflangs: Array.isArray(sf.hreflangs) ? (sf.hreflangs as { lang: string; href: string }[]) : [],
+        pagination: (sf.pagination as { next: string | null; prev: string | null }) || { next: null, prev: null },
+        directives: Array.isArray(sf.directives) ? (sf.directives as string[]) : [],
+        issues: Array.isArray(sf.sfIssues) ? (sf.sfIssues as PageGraphNode["issues"]) : [],
+      };
+    });
+
+    const graphSummary = runPageGraphAggregation(graphNodes, rawUrls[0]);
+    for (const r of results) {
+      const node = graphSummary.nodes.get(normalizeCrawlUrl(r.url || ""));
+      if (node && r.sfData) {
+        const sf = r.sfData as Record<string, unknown>;
+        sf.crawlDepth = node.crawlDepth;
+        sf.inlinksCount = node.inlinks.length;
+        sf.uniqueInlinksCount = new Set(node.inlinks.map((e) => e.sourceUrl)).size;
+        sf.linkScore = node.linkScore;
+        sf.closestSimilarityMatch = node.closestSimilarityMatch;
+        sf.nearDuplicatesCount = node.nearDuplicatesCount;
+        sf.sfIssues = node.issues;
+        sf.inlinkSources = node.inlinks.slice(0, 100).map((e) => ({
+          sourceUrl: e.sourceUrl,
+          anchorText: e.anchorText,
+          rel: e.rel,
+        }));
+      }
+      delete r._sfLinks;
+    }
+
+    const issuesById = new Map<string, {
+      id: string;
+      name: string;
+      category: string;
+      type: string;
+      priority: string;
+      urls: Set<string>;
+    }>();
+    for (const node of graphSummary.nodes.values()) {
+      for (const iss of node.issues) {
+        if (iss.status === "pass") continue;
+        const cat = getIssueCatalogEntry(iss.id);
+        if (!issuesById.has(iss.id)) {
+          issuesById.set(iss.id, {
+            id: iss.id,
+            name: cat?.name || iss.label,
+            category: cat?.category || iss.category,
+            type: cat?.type || (iss.status === "fail" ? "issue" : iss.status === "warn" ? "warning" : "opportunity"),
+            priority: cat?.priority || (iss.status === "fail" ? "high" : iss.status === "warn" ? "medium" : "low"),
+            urls: new Set(),
+          });
+        }
+        issuesById.get(iss.id)!.urls.add(node.url);
+      }
+    }
+    const issuesSummary = Array.from(issuesById.values())
+      .map((item) => ({
+        id: item.id,
+        name: item.name,
+        category: item.category,
+        type: item.type,
+        priority: item.priority,
+        affectedCount: item.urls.size,
+        urls: Array.from(item.urls),
+      }))
+      .sort((a, b) => b.affectedCount - a.affectedCount);
+
+    const sfGraphSummary = {
+      exactDuplicatesCount: graphSummary.exactDuplicates.length,
+      nearDuplicatesCount: graphSummary.nearDuplicatePairs.length,
+      duplicateUrlVariantsCount: graphSummary.duplicateUrlVariants.length,
+      nearDuplicatePairs: graphSummary.nearDuplicatePairs.slice(0, 50),
+      duplicateUrlVariants: graphSummary.duplicateUrlVariants.slice(0, 50),
+      issuesSummary,
+    };
+
     if (mode === "outreach") {
       const primary = results[0] || {};
       const takeaways = generateOdTakeaways({
@@ -3097,9 +3347,12 @@ export async function handleSeoAudit(body: Record<string, unknown>) {
         batch: true,
         total: rawUrls.length,
         completed: results.length,
+        partial: budgetReached,
+        reason: budgetReached ? "time_budget" : undefined,
         averageScore: avgScore,
         takeaways,
         duplicatesSummary,
+        sfGraphSummary,
         results,
       };
     }
@@ -3108,8 +3361,11 @@ export async function handleSeoAudit(body: Record<string, unknown>) {
       batch: true,
       total: rawUrls.length,
       completed: results.length,
+      partial: budgetReached,
+      reason: budgetReached ? "time_budget" : undefined,
       averageScore: avgScore,
       duplicatesSummary,
+      sfGraphSummary,
       results,
     };
   }
@@ -3204,13 +3460,22 @@ export async function handleSeoAudit(body: Record<string, unknown>) {
     };
   }
 
-  const result = await auditSinglePage(targetUrl, robotsContent, sitemapContent, sitemapUrl, mode === "staging", auditDepth);
+  const result = await auditSinglePage(
+    targetUrl,
+    robotsContent,
+    sitemapContent,
+    sitemapUrl,
+    mode === "staging",
+    auditDepth,
+    { customExtractionRules, customSearchRules }
+  );
+  delete result._sfLinks;
 
   if (mode === "custom") {
     const customUrls = await discoverCustomUrls(targetUrl, sitemapContent, sitemapUrl);
     const customData = await collectCustomAudit(customUrls);
     if (extractionFields) {
-      if (!extractionFields.metaTitle && !extractionFields.metaDescription && !extractionFields.h1 && !extractionFields.h2 && !extractionFields.canonical && !extractionFields.robotsMeta) customData.pages = [];
+      if (!extractionFields.h2 && !extractionFields.canonical && !extractionFields.robotsMeta) customData.pages = [];
       if (!extractionFields.missingAlt) customData.missingAlt = [];
       if (!extractionFields.redirects) customData.redirects = [];
       if (!extractionFields.duplicates) customData.duplicates = [];
@@ -3222,9 +3487,6 @@ export async function handleSeoAudit(body: Record<string, unknown>) {
 
   if (mode === "custom" && extractionFields) {
     const fieldToCheckId: Record<string, string> = {
-      metaTitle: "title",
-      metaDescription: "meta-description",
-      h1: "h1",
       h2: "headings",
       canonical: "canonical",
       robotsMeta: "noindex",

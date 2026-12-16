@@ -8,6 +8,21 @@ const DEFAULT_SUPABASE_ANON_KEY =
 export const supabaseUrl = ((typeof import.meta !== "undefined" && import.meta.env?.VITE_SUPABASE_URL?.trim()) || DEFAULT_SUPABASE_URL).replace(/\/$/, "");
 export const supabaseAnonKey = (typeof import.meta !== "undefined" && import.meta.env?.VITE_SUPABASE_ANON_KEY?.trim()) || DEFAULT_SUPABASE_ANON_KEY;
 
+/**
+ * Returns the canonical public redirect URL for Supabase Auth emails (Magic Link,
+ * Password Reset, Email Confirmation). Uses VITE_PUBLIC_APP_URL when configured so
+ * links never point to a Vercel-protected preview URL.
+ */
+export function getAuthRedirectUrl(path = "/"): string {
+  const envOrigin =
+    typeof import.meta !== "undefined"
+      ? (import.meta.env?.VITE_PUBLIC_APP_URL as string | undefined)?.trim()
+      : undefined;
+  const base = (envOrigin || (typeof window !== "undefined" ? window.location.origin : "")).replace(/\/+$/, "");
+  const cleanPath = path.startsWith("/") ? path : `/${path}`;
+  return `${base}${cleanPath}`;
+}
+
 // Pre-sanitize hash if URL contains multiple '#' characters from redirect links
 if (typeof window !== "undefined" && window.location.hash) {
   const rawHash = window.location.hash;

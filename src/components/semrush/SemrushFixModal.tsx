@@ -12,8 +12,10 @@ import {
   Clock,
   Sparkles,
   Code2,
+  Download,
 } from "lucide-react";
 import type { SemrushBottleneck } from "./semrushTypes";
+import { downloadCsv, generateSingleIssueUrlsCsv } from "@/lib/csv";
 
 interface SemrushFixModalProps {
   bottleneck: SemrushBottleneck | null;
@@ -31,6 +33,7 @@ export function SemrushFixModal({
 }: SemrushFixModalProps) {
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+  const [copiedAll, setCopiedAll] = useState(false);
 
   if (!bottleneck) return null;
 
@@ -171,9 +174,42 @@ export function SemrushFixModal({
 
           {/* Section: Affected URLs */}
           <div className="space-y-2">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
-              <span>Affected URLs ({affectedUrls.length})</span>
-            </h4>
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                <span>Affected URLs ({affectedUrls.length})</span>
+              </h4>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(affectedUrls.join("\n"));
+                    setCopiedAll(true);
+                    setTimeout(() => setCopiedAll(false), 2000);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer"
+                >
+                  {copiedAll ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                  {copiedAll ? "Copied All" : "Copy All"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadCsv(
+                      `${check.id}-affected-urls.csv`,
+                      generateSingleIssueUrlsCsv(
+                        check.id,
+                        check.label,
+                        affectedUrls.map((u) => ({ url: u, detail: check.detail }))
+                      )
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                >
+                  <Download className="w-3 h-3" />
+                  Export CSV
+                </button>
+              </div>
+            </div>
             <div className="space-y-1.5 max-h-40 overflow-y-auto">
               {affectedUrls.map((url) => {
                 const isCopied = copiedUrl === url;

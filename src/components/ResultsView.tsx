@@ -70,7 +70,7 @@ const SEMRUSH_TABS: TabMeta[] = [
   { id: "client-report", label: "Client Audit Report", icon: FileText },
   {
     id: "issues",
-    label: "Issues Explorer",
+    label: "Issues & Inlinks",
     icon: AlertTriangle,
     badge: (res) =>
       (res.checks || []).filter((c) => c.status === "fail" || c.status === "warn").length || null,
@@ -82,7 +82,7 @@ const SEMRUSH_TABS: TabMeta[] = [
   { id: "content", label: "Content & Keywords", icon: FileEdit },
   { id: "checklist", label: "Remediation Checklist", icon: ListChecks },
   { id: "files", label: "Crawler Files", icon: FileText },
-  { id: "custom-audit", label: "Custom Extraction", icon: Layers },
+  { id: "custom-audit", label: "Custom Audit", icon: Layers },
 ];
 
 export function ResultsView({
@@ -398,36 +398,144 @@ function CustomAuditPanel({ data }: { data: CustomAuditData }) {
 
   return (
     <div className="space-y-4">
-      {section(
-        "Page Metadata",
+      {data.pages.length > 0 && section(
+        "Page Tags (H2, Canonical & Robots)",
         data.pages.length,
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
               <tr className="text-left text-slate-400 border-b border-slate-100 font-bold uppercase text-[10px]">
                 <th className="pb-2 pr-3">Page</th>
-                <th className="pb-2 pr-3">Title</th>
-                <th className="pb-2 pr-3">Description</th>
-                <th className="pb-2 pr-3">H1</th>
-                <th className="pb-2">Canonical</th>
+                <th className="pb-2 pr-3">H2 Headings</th>
+                <th className="pb-2 pr-3">Canonical</th>
+                <th className="pb-2">Robots Meta</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50">
               {data.pages.map((p) => (
                 <tr key={p.url}>
-                  <td className="py-2 pr-3 text-blue-600 font-mono truncate max-w-[200px]">{p.url}</td>
-                  <td className="py-2 pr-3">{p.title || "—"}</td>
-                  <td className="py-2 pr-3">{p.description || "—"}</td>
-                  <td className="py-2 pr-3">{p.h1.join(" | ") || "—"}</td>
-                  <td className="py-2 font-mono text-[11px]">{p.canonical || "—"}</td>
+                  <td className="py-2 pr-3 text-blue-600 font-mono truncate max-w-[220px]">{p.url}</td>
+                  <td className="py-2 pr-3">{p.h2.join(" | ") || "—"}</td>
+                  <td className="py-2 pr-3 font-mono text-[11px]">{p.canonical || "—"}</td>
+                  <td className="py-2 font-mono text-[11px]">{p.robotsMeta || "—"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>,
-        ["Page", "Title", "Description", "H1", "Canonical"],
-        data.pages.map((p) => [p.url, p.title, p.description, p.h1.join(" | "), p.canonical]),
-        "custom-metadata.csv"
+        ["Page", "H2 Headings", "Canonical", "Robots Meta"],
+        data.pages.map((p) => [p.url, p.h2.join(" | "), p.canonical, p.robotsMeta]),
+        "custom-page-tags.csv"
+      )}
+
+      {data.missingAlt.length > 0 && section(
+        "Missing Image Alt Text",
+        data.missingAlt.length,
+        <div className="overflow-x-auto max-h-64">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left text-slate-400 border-b border-slate-100 font-bold uppercase text-[10px]">
+                <th className="pb-2 pr-3">Page</th>
+                <th className="pb-2">Image Src</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-50">
+              {data.missingAlt.map((item, idx) => (
+                <tr key={`${item.page}-${idx}`}>
+                  <td className="py-2 pr-3 text-blue-600 font-mono truncate max-w-[220px]">{item.page}</td>
+                  <td className="py-2 font-mono text-[11px] break-all">{item.src}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+        ["Page", "Image Src"],
+        data.missingAlt.map((item) => [item.page, item.src]),
+        "custom-missing-alt.csv"
+      )}
+
+      {data.redirects.length > 0 && section(
+        "Redirecting URLs",
+        data.redirects.length,
+        <div className="overflow-x-auto max-h-64">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left text-slate-400 border-b border-slate-100 font-bold uppercase text-[10px]">
+                <th className="pb-2 pr-3">Source</th>
+                <th className="pb-2 pr-3">Status</th>
+                <th className="pb-2">Target</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-50">
+              {data.redirects.map((r, idx) => (
+                <tr key={`${r.source}-${idx}`}>
+                  <td className="py-2 pr-3 text-blue-600 font-mono truncate max-w-[220px]">{r.source}</td>
+                  <td className="py-2 pr-3 font-bold text-amber-700">{r.status}</td>
+                  <td className="py-2 font-mono text-[11px] break-all">{r.target || "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+        ["Source", "Status", "Target"],
+        data.redirects.map((r) => [r.source, r.status, r.target]),
+        "custom-redirects.csv"
+      )}
+
+      {data.trackingCodes.length > 0 && section(
+        "Tracking Codes",
+        data.trackingCodes.length,
+        <div className="overflow-x-auto max-h-64">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left text-slate-400 border-b border-slate-100 font-bold uppercase text-[10px]">
+                <th className="pb-2 pr-3">Tracker</th>
+                <th className="pb-2 pr-3">ID</th>
+                <th className="pb-2">Pages</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-50">
+              {data.trackingCodes.map((t, idx) => (
+                <tr key={`${t.type}-${idx}`}>
+                  <td className="py-2 pr-3 font-bold">{t.type}</td>
+                  <td className="py-2 pr-3 font-mono text-[11px]">{t.id || "—"}</td>
+                  <td className="py-2 font-mono text-[11px]">{t.pages.length} page(s)</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+        ["Tracker", "ID", "Pages"],
+        data.trackingCodes.map((t) => [t.type, t.id, t.pages.join(" | ")]),
+        "custom-tracking-codes.csv"
+      )}
+
+      {data.forms.length > 0 && section(
+        "Forms by Page",
+        data.forms.length,
+        <div className="overflow-x-auto max-h-64">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left text-slate-400 border-b border-slate-100 font-bold uppercase text-[10px]">
+                <th className="pb-2 pr-3">Page</th>
+                <th className="pb-2 pr-3">Method</th>
+                <th className="pb-2">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-50">
+              {data.forms.map((f, idx) => (
+                <tr key={`${f.page}-${idx}`}>
+                  <td className="py-2 pr-3 text-blue-600 font-mono truncate max-w-[220px]">{f.page}</td>
+                  <td className="py-2 pr-3 font-bold">{f.method}</td>
+                  <td className="py-2 font-mono text-[11px] break-all">{f.action}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+        ["Page", "Method", "Action"],
+        data.forms.map((f) => [f.page, f.method, f.action]),
+        "custom-forms.csv"
       )}
     </div>
   );

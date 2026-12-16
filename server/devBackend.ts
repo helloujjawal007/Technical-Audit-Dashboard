@@ -9,6 +9,7 @@ import { enqueueOdJob, getAllOdJobs, getOdQueueStatus, retryJobCallback } from "
 import { executeDirectOdAudit } from "./directOdAudit.js";
 import { extractSitemapUrls } from "./sitemapExtractor.js";
 import { extractRedirectingLinks } from "./redirectExtractor.js";
+import { extractMetaForUrls } from "./metaExtractor.js";
 import { validateWebsiteUrl, validateCallbackUrl } from "./ssrfValidator.js";
 import type { AuditResult, OdAuditRequest } from "../src/types.js";
 
@@ -248,7 +249,8 @@ export function devBackendPlugin(): Plugin {
           !url.startsWith("/api/od/") &&
           !url.startsWith("/api/seo-audit") &&
           !url.startsWith("/api/extract-sitemap") &&
-          !url.startsWith("/api/extract-redirects")
+          !url.startsWith("/api/extract-redirects") &&
+          !url.startsWith("/api/extract-meta")
         ) {
           return next();
         }
@@ -607,6 +609,31 @@ export function devBackendPlugin(): Plugin {
             }
 
             const result = await extractRedirectingLinks({ url: targetUrl, pageUrls, mode, maxPages });
+            return sendJson(res, result.success ? 200 : 422, result);
+          }
+
+          // 2d. Extract Title, Meta Description & H1 for Selected URLs
+          if (endpoint === "extract-meta" || endpoint === "api/extract-meta" || url.startsWith("/api/extract-meta")) {
+            if (req.method !== "POST") {
+              return sendJson(res, 405, { success: false, error: "Method Not Allowed. Use POST." });
+            }
+            const { data: body, error: parseError } = await parseJsonBody(req);
+            if (parseError) {
+              return sendJson(res, 400, { success: false, error: parseError });
+            }
+            const urls: string[] = Array.isArray(body.urls)
+              ? body.urls.map((u) => String(u).trim()).filter(Boolean)
+              : typeof body.url === "string" && body.url.trim()
+                ? [body.url.trim()]
+                : [];
+            const maxUrls =
+              typeof body.maxUrls === "number" && Number.isFinite(body.maxUrls) ? body.maxUrls : undefined;
+
+            if (urls.length === 0) {
+              return sendJson(res, 400, { success: false, error: "Missing required parameter: urls array is required." });
+            }
+
+            const result = await extractMetaForUrls({ urls, maxUrls });
             return sendJson(res, result.success ? 200 : 422, result);
           }
 

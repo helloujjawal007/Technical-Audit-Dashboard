@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, lazy, Suspense } from "react";
-import { AlertCircle, Loader2, History, Ghost, BarChart3, ArrowLeft, CheckCircle2, FileCode2, ArrowRightLeft } from "lucide-react";
+import { AlertCircle, Loader2, History, Ghost, BarChart3, ArrowLeft, CheckCircle2, FileCode2, ArrowRightLeft, FileText } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import { isSuperAdminUser } from "@/lib/admin";
@@ -7,6 +7,7 @@ import { invokeEdgeFunction } from "@/lib/api";
 import { AuditForm } from "@/components/AuditForm";
 import { SitemapExtractor } from "@/components/SitemapExtractor";
 import { RedirectExtractor } from "@/components/RedirectExtractor";
+import { MetaExtractor } from "@/components/MetaExtractor";
 import { HistoryList } from "@/components/HistoryList";
 import { ResultsView } from "@/components/ResultsView";
 import { CrawlResultsView } from "@/components/CrawlResultsView";
@@ -117,8 +118,9 @@ function App() {
   const [crawlTotalDiscovered, setCrawlTotalDiscovered] = useState<number | null>(null);
 
   // Dashboard tool tab & sitemap integration
-  const [dashboardToolTab, setDashboardToolTab] = useState<"audit" | "sitemap" | "redirects">("audit");
+  const [dashboardToolTab, setDashboardToolTab] = useState<"audit" | "sitemap" | "redirects" | "meta">("audit");
   const [pendingBatchUrls, setPendingBatchUrls] = useState<string>("");
+  const [pendingMetaUrls, setPendingMetaUrls] = useState<string>("");
   const resultsSectionRef = useRef<HTMLElement | null>(null);
 
   // When user signs in via Magic Link, automatically prompt them to set their account password
@@ -1012,6 +1014,18 @@ function App() {
                         <ArrowRightLeft className="w-3.5 h-3.5 text-amber-600" />
                         <span>Redirecting Links</span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setDashboardToolTab("meta")}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition ${
+                          dashboardToolTab === "meta"
+                            ? "bg-white text-indigo-700 shadow-xs font-bold"
+                            : "text-slate-500 hover:text-indigo-700"
+                        }`}
+                      >
+                        <FileText className="w-3.5 h-3.5 text-indigo-600" />
+                        <span>Title / Meta / H1</span>
+                      </button>
                     </div>
                   </div>
 
@@ -1028,6 +1042,10 @@ function App() {
                       setDashboardToolTab("audit");
                       setHistoryTab("multiple");
                     }}
+                    onExtractMetaForUrls={(urls) => {
+                      setPendingMetaUrls(urls.join("\n"));
+                      setDashboardToolTab("meta");
+                    }}
                     onAuditSinglePage={(url) => {
                       setDashboardToolTab("audit");
                       handleAudit(url, "single", "deep");
@@ -1036,6 +1054,15 @@ function App() {
                   />
                 ) : dashboardToolTab === "redirects" ? (
                   <RedirectExtractor
+                    onAuditSinglePage={(url) => {
+                      setDashboardToolTab("audit");
+                      handleAudit(url, "single", "deep");
+                      setTimeout(() => resultsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+                    }}
+                  />
+                ) : dashboardToolTab === "meta" ? (
+                  <MetaExtractor
+                    initialUrls={pendingMetaUrls}
                     onAuditSinglePage={(url) => {
                       setDashboardToolTab("audit");
                       handleAudit(url, "single", "deep");

@@ -1,12 +1,23 @@
-import type { AuditResult, CrawlPageResult, InternalLinkStatus } from "@/types";
+import type { AuditResult, CrawlPageResult, InternalLinkStatus } from "../types.js";
+import { getIssueCatalogEntry } from "./issueCatalog.js";
 
-function csvEscape(value: string | number | null | undefined): string {
+const UTF8_BOM = "\uFEFF";
+
+export function csvEscape(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return "";
-  const s = String(value);
+  let s = String(value);
+  // Formula-injection protection for spreadsheet apps (Excel / Sheets)
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
   if (s.includes(",") || s.includes('"') || s.includes("\n") || s.includes("\r")) {
     return `"${s.replace(/"/g, '""')}"`;
   }
   return s;
+}
+
+function withBom(csvBody: string): string {
+  return csvBody.startsWith(UTF8_BOM) ? csvBody : `${UTF8_BOM}${csvBody}`;
 }
 
 function checkStatus(result: AuditResult, id: string): string {
@@ -143,7 +154,7 @@ export function generateCrawlCsv(pages: CrawlPageResult[]): string {
     ]);
   }
 
-  return rows.map((row) => row.join(",")).join("\r\n");
+  return withBom(rows.map((row) => row.join(",")).join("\r\n"));
 }
 
 function isRedirectedInternalLink(link: InternalLinkStatus): boolean {
@@ -168,11 +179,12 @@ export function generateRedirectedInternalLinksCsv(pages: CrawlPageResult[]): st
       link.redirect,
     ]),
   ];
-  return rows.map((row) => row.map(csvEscape).join(",")).join("\r\n");
+  return withBom(rows.map((row) => row.map(csvEscape).join(",")).join("\r\n"));
 }
 
 export function downloadCsv(filename: string, csv: string): void {
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const safeCsv = withBom(csv);
+  const blob = new Blob([safeCsv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -184,11 +196,14 @@ export function downloadCsv(filename: string, csv: string): void {
 }
 
 export function downloadExcel(filename: string, rows: string[][]): void {
-  const escapeHtml = (value: string): string => value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+  const escapeHtml = (value: string): string => {
+    const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+    return safe
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  };
   const table = rows.map((row, rowIndex) =>
     `<tr>${row.map((cell) => { const tag = rowIndex === 0 ? "th" : "td"; return `<${tag}>${escapeHtml(cell)}</${tag}>`; }).join("")}</tr>`
   ).join("");
@@ -205,9 +220,335 @@ export function downloadExcel(filename: string, rows: string[][]): void {
 }
 
 export function generateIssueCsv(rows: string[][]): string {
-  return rows.map((row) => row.map(csvEscape).join(",")).join("\r\n");
+  return withBom(rows.map((row) => row.map(csvEscape).join(",")).join("\r\n"));
 }
 
 export function generateDuplicateMissingCsv(rows: string[][]): string {
-  return rows.map((row) => row.map(csvEscape).join(",")).join("\r\n");
+  return withBom(rows.map((row) => row.map(csvEscape).join(",")).join("\r\n"));
+}
+
+function toCsv(headers: string[], bodyRows: (string | number | null | undefined)[][]): string {
+  return withBom([headers.map(csvEscape).join(","), ...bodyRows.map((r) => r.map(csvEscape).join(","))].join("\r\n"));
+}
+
+export function generateSfTabCsv(pages: CrawlPageResult[], categoryFilter?: string): string {
+  const headers = [
+    "URL", "Content Type", "Status Code", "Indexability", "Indexability Status",
+    "Title", "Title Length", "Title Pixel Width",
+    "Meta Description", "Description Length", "Description Pixel Width",
+    "H1", "Word Count", "Text Ratio (%)", "Crawl Depth",
+    "Inlinks", "Unique Inlinks", "Outlinks", "External Outlinks", "Link Score",
+    "Canonical URL", "Canonical Type", "Directives", "Content Hash",
+    "Near Duplicates", "Closest Similarity Match",
+    "Response Time (ms)", "HTML Size (KB)", "Redirect URL", "Redirect Type",
+    "Last Modified", "Crawl Timestamp", "Issues",
+  ];
+
+  const rows: (string | number | null | undefined)[][] = [];
+  for (const p of pages) {
+    const r = p.result;
+    if (!r) continue;
+    const sf = r.sfData;
+    const issues = (sf?.sfIssues || []).filter((i) => !categoryFilter || categoryFilter === "Internal" || i.category === categoryFilter);
+    if (categoryFilter && categoryFilter !== "Internal" && categoryFilter !== "All" && issues.length === 0) {
+      continue;
+    }
+    const h1 = r.headings.find((h) => h.level === 1)?.text || "";
+    rows.push([
+      p.url,
+      sf?.contentType || "text/html",
+      sf?.statusCode ?? 200,
+      sf?.indexability || (r.noindex?.indexable === false ? "Non-Indexable" : "Indexable"),
+      sf?.indexabilityStatus || "Indexable",
+      r.title || "",
+      (r.title || "").length,
+      sf?.titlePx ?? 0,
+      r.description || "",
+      (r.description || "").length,
+      sf?.descriptionPx ?? 0,
+      h1,
+      sf?.wordCount ?? 0,
+      sf?.textRatio ?? 0,
+      sf?.crawlDepth ?? 0,
+      sf?.inlinksCount ?? 0,
+      sf?.uniqueInlinksCount ?? 0,
+      sf?.outlinksCount ?? r.linkAnalysis?.internal?.length ?? 0,
+      sf?.externalOutlinksCount ?? r.linkAnalysis?.external?.length ?? 0,
+      sf?.linkScore ?? 0,
+      r.canonicalUrl || "",
+      sf?.canonicalType || "",
+      (sf?.directives || []).join(", "),
+      sf?.contentHash || "",
+      sf?.nearDuplicatesCount ?? 0,
+      sf?.closestSimilarityMatch ? `${sf.closestSimilarityMatch.url} (${sf.closestSimilarityMatch.similarity}%)` : "",
+      r.pageSpeed?.responseTimeMs ?? 0,
+      ((r.pageSpeed?.htmlSizeBytes ?? 0) / 1024).toFixed(1),
+      sf?.redirectUrl || "",
+      sf?.redirectType || "none",
+      sf?.lastModified || "",
+      sf?.crawlTimestamp || "",
+      issues.map((i) => `${i.label}: ${i.detail}`).join(" | "),
+    ]);
+  }
+  return toCsv(headers, rows);
+}
+
+export function generateIssuesOverviewCsv(pages: CrawlPageResult[]): string {
+  const map = new Map<string, { name: string; category: string; type: string; priority: string; urls: Set<string> }>();
+  for (const p of pages) {
+    const issues = p.result?.sfData?.sfIssues || [];
+    for (const iss of issues) {
+      if (iss.status === "pass") continue;
+      const cat = getIssueCatalogEntry(iss.id);
+      if (!map.has(iss.id)) {
+        map.set(iss.id, {
+          name: cat?.name || iss.label,
+          category: cat?.category || iss.category,
+          type: cat?.type || (iss.status === "fail" ? "issue" : iss.status === "warn" ? "warning" : "opportunity"),
+          priority: cat?.priority || (iss.status === "fail" ? "high" : "medium"),
+          urls: new Set(),
+        });
+      }
+      map.get(iss.id)!.urls.add(p.url);
+    }
+  }
+  const total = Math.max(1, pages.length);
+  const rows = Array.from(map.entries()).map(([id, d]) => [
+    id,
+    d.name,
+    d.category,
+    d.type,
+    d.priority,
+    d.urls.size,
+    `${((d.urls.size / total) * 100).toFixed(1)}%`,
+    Array.from(d.urls).join(" | "),
+  ]);
+  return toCsv(["Issue ID", "Issue Name", "Category", "Type", "Priority", "URLs Affected", "% of Total", "Affected URLs"], rows);
+}
+
+export interface WorkbookSheet {
+  name: string;
+  headers: string[];
+  rows: (string | number | null | undefined)[][];
+}
+
+function sanitizeSheetName(raw: string, used: Set<string>): string {
+  // Excel worksheet names: max 31 chars, cannot contain : \ / ? * [ ]
+  let clean = raw.replace(/[:\\/?*[\]]/g, " ").replace(/\s+/g, " ").trim() || "Sheet";
+  if (clean.length > 31) clean = clean.slice(0, 31).trim();
+  let candidate = clean;
+  let n = 2;
+  while (used.has(candidate.toLowerCase())) {
+    const suffix = ` (${n++})`;
+    candidate = `${clean.slice(0, 31 - suffix.length)}${suffix}`;
+  }
+  used.add(candidate.toLowerCase());
+  return candidate;
+}
+
+function escapeXmlCell(value: string | number | null | undefined): string {
+  if (value === null || value === undefined) return "";
+  let s = String(value);
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+/**
+ * Generates an Excel-compatible XML Spreadsheet (.xls) containing multiple named tabs
+ * (one Overview tab + one tab per issue with its affected URLs).
+ */
+export function generateMultiTabWorkbookXml(sheets: WorkbookSheet[]): string {
+  const usedNames = new Set<string>();
+  const worksheetsXml = sheets
+    .map((sheet) => {
+      const tabName = escapeXmlCell(sanitizeSheetName(sheet.name, usedNames));
+      const allRows = [sheet.headers, ...sheet.rows];
+      const rowsXml = allRows
+        .map((row, rIdx) => {
+          const cellsXml = row
+            .map((cell) => {
+              const isNum = typeof cell === "number" && Number.isFinite(cell) && rIdx > 0;
+              const type = isNum ? "Number" : "String";
+              const val = isNum ? String(cell) : escapeXmlCell(cell);
+              return `<Cell${rIdx === 0 ? ' ss:StyleID="Header"' : ""}><Data ss:Type="${type}">${val}</Data></Cell>`;
+            })
+            .join("");
+          return `<Row>${cellsXml}</Row>`;
+        })
+        .join("");
+      return `<Worksheet ss:Name="${tabName}"><Table>${rowsXml}</Table></Worksheet>`;
+    })
+    .join("");
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+ <Styles>
+  <Style ss:ID="Header"><Font ss:Bold="1"/></Style>
+ </Styles>
+ ${worksheetsXml}
+</Workbook>`;
+}
+
+export function downloadMultiTabWorkbook(filename: string, sheets: WorkbookSheet[]): void {
+  const xml = generateMultiTabWorkbookXml(sheets);
+  const safeName = filename.endsWith(".xls") ? filename : filename.replace(/\.[^.]+$/, "") + ".xls";
+  const blob = new Blob([xml], { type: "application/vnd.ms-excel;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = safeName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export function generateSingleIssueUrlsCsv(
+  issueId: string,
+  issueName: string,
+  entries: { url: string; detail?: string }[]
+): string {
+  const rows = entries.map((e) => [issueId, issueName, e.url, e.detail || ""]);
+  return toCsv(["Issue ID", "Issue Name", "Affected URL", "Detail"], rows);
+}
+
+export function generateRedirectChainsCsv(pages: CrawlPageResult[]): string {
+  const rows: (string | number | null | undefined)[][] = [];
+  for (const p of pages) {
+    const chain = p.result?.redirectChain || [];
+    if (chain.length > 1 || (p.result?.sfData?.statusCode ?? 200) >= 300) {
+      rows.push([
+        p.url,
+        p.result?.sfData?.statusCode ?? 200,
+        p.result?.sfData?.redirectType || "none",
+        chain.length,
+        p.result?.sfData?.redirectUrl || chain[chain.length - 1] || "",
+        chain.join(" -> "),
+      ]);
+    }
+  }
+  return toCsv(["Source URL", "Status Code", "Redirect Type", "Hops", "Final URL", "Chain"], rows);
+}
+
+export function generateCanonicalErrorsCsv(pages: CrawlPageResult[]): string {
+  const rows: (string | number | null | undefined)[][] = [];
+  for (const p of pages) {
+    const sf = p.result?.sfData;
+    const canonIssues = (sf?.sfIssues || []).filter((i) => i.category === "Canonicals");
+    if (canonIssues.length > 0 || sf?.canonicalType === "canonicalised") {
+      rows.push([
+        p.url,
+        p.result?.canonicalUrl || "",
+        sf?.canonicalType || "",
+        canonIssues.map((i) => `${i.label} (${i.detail})`).join(" | "),
+      ]);
+    }
+  }
+  return toCsv(["URL", "Canonical URL", "Canonical Type", "Issues"], rows);
+}
+
+export function generateHreflangReportCsv(pages: CrawlPageResult[]): string {
+  const rows: (string | number | null | undefined)[][] = [];
+  for (const p of pages) {
+    const sf = p.result?.sfData;
+    const hIssues = (sf?.sfIssues || []).filter((i) => i.category === "Hreflang").map((i) => i.label).join(" | ");
+    for (const h of sf?.hreflangs || []) {
+      rows.push([p.url, h.lang, h.href, h.source, hIssues]);
+    }
+  }
+  return toCsv(["URL", "Hreflang", "Target URL", "Source", "Issues"], rows);
+}
+
+export function generateOrphanPagesCsv(pages: CrawlPageResult[]): string {
+  const rows: (string | number | null | undefined)[][] = [];
+  for (const p of pages) {
+    const sf = p.result?.sfData;
+    const isOrphan = (sf?.sfIssues || []).some((i) => i.id === "orphan-page-no-inbound" || i.id === "orphan-page-no-internal");
+    if (isOrphan || (sf && sf.inlinksCount === 0 && sf.crawlDepth !== 0)) {
+      rows.push([p.url, sf?.statusCode ?? 200, sf?.indexability || "", sf?.inlinksCount ?? 0, sf?.outlinksCount ?? 0]);
+    }
+  }
+  return toCsv(["URL", "Status Code", "Indexability", "Inlinks", "Outlinks"], rows);
+}
+
+export function generateInsecureContentCsv(pages: CrawlPageResult[]): string {
+  const rows: (string | number | null | undefined)[][] = [];
+  for (const p of pages) {
+    const secIssues = (p.result?.sfData?.sfIssues || []).filter((i) => i.category === "Security" || i.category === "Protocol");
+    for (const iss of secIssues) {
+      rows.push([p.url, iss.category, iss.label, iss.status, iss.detail, iss.value || ""]);
+    }
+  }
+  return toCsv(["URL", "Category", "Issue", "Severity", "Detail", "Value"], rows);
+}
+
+export function generateNearDuplicatesCsv(pages: CrawlPageResult[]): string {
+  const rows: (string | number | null | undefined)[][] = [];
+  for (const p of pages) {
+    const sf = p.result?.sfData;
+    if (sf && (sf.nearDuplicatesCount > 0 || (sf.sfIssues || []).some((i) => i.id === "duplicate-content"))) {
+      rows.push([
+        p.url,
+        sf.wordCount,
+        sf.contentHash,
+        sf.nearDuplicatesCount,
+        sf.closestSimilarityMatch?.url || "",
+        sf.closestSimilarityMatch ? `${sf.closestSimilarityMatch.similarity}%` : "",
+      ]);
+    }
+  }
+  return toCsv(["URL", "Word Count", "MD5 Content Hash", "Near Duplicates", "Closest Match URL", "Similarity"], rows);
+}
+
+export function generateAllInlinksCsv(pages: CrawlPageResult[]): string {
+  const rows: (string | number | null | undefined)[][] = [];
+  for (const p of pages) {
+    for (const edge of p.result?.sfData?.inlinkSources || []) {
+      rows.push([edge.sourceUrl, p.url, edge.anchorText, edge.rel || "dofollow"]);
+    }
+  }
+  return toCsv(["Source URL", "Destination URL", "Anchor Text", "Rel"], rows);
+}
+
+export function generateAllOutlinksCsv(pages: CrawlPageResult[]): string {
+  const rows: (string | number | null | undefined)[][] = [];
+  for (const p of pages) {
+    for (const link of p.result?.linkAnalysis?.internal || []) {
+      rows.push([p.url, link.href, "Internal", link.text, link.rel || "dofollow"]);
+    }
+    for (const link of p.result?.linkAnalysis?.external || []) {
+      rows.push([p.url, link.href, "External", link.text, link.rel || "dofollow"]);
+    }
+  }
+  return toCsv(["Source URL", "Destination URL", "Type", "Anchor Text", "Rel"], rows);
+}
+
+export function generateCrawlOverviewCsv(pages: CrawlPageResult[]): string {
+  const completed = pages.filter((p) => p.status === "completed" && p.result);
+  const indexable = completed.filter((p) => p.result?.sfData?.indexability !== "Non-Indexable").length;
+  const nonIndexable = completed.length - indexable;
+  const status2xx = completed.filter((p) => (p.result?.sfData?.statusCode ?? 200) >= 200 && (p.result?.sfData?.statusCode ?? 200) < 300).length;
+  const status3xx = completed.filter((p) => (p.result?.sfData?.statusCode ?? 200) >= 300 && (p.result?.sfData?.statusCode ?? 200) < 400).length;
+  const status4xx = completed.filter((p) => (p.result?.sfData?.statusCode ?? 200) >= 400 && (p.result?.sfData?.statusCode ?? 200) < 500).length;
+  const status5xx = completed.filter((p) => (p.result?.sfData?.statusCode ?? 200) >= 500).length;
+
+  return toCsv(["Metric", "Count"], [
+    ["Total URLs Crawled", pages.length],
+    ["Completed Audits", completed.length],
+    ["Indexable URLs", indexable],
+    ["Non-Indexable URLs", nonIndexable],
+    ["2xx Success", status2xx],
+    ["3xx Redirection", status3xx],
+    ["4xx Client Error", status4xx],
+    ["5xx Server Error", status5xx],
+  ]);
 }

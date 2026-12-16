@@ -24,7 +24,7 @@ import {
   Shield,
   ExternalLink,
 } from "lucide-react";
-import { supabase } from "@/lib/supabase";
+import { supabase, getAuthRedirectUrl } from "@/lib/supabase";
 import { invokeEdgeFunction } from "@/lib/api";
 
 type AuthStep = "choose" | "signup" | "signin" | "forgot" | "forgot_sent" | "reset";
@@ -367,7 +367,7 @@ export function AuthPage({
           data: {
             full_name: cleanName,
           },
-          emailRedirectTo: window.location.origin,
+          emailRedirectTo: getAuthRedirectUrl("/"),
         },
       });
 
@@ -493,7 +493,7 @@ export function AuthPage({
         type: "signup",
         email: targetEmail,
         options: {
-          emailRedirectTo: window.location.origin,
+          emailRedirectTo: getAuthRedirectUrl("/"),
         },
       });
 
@@ -530,7 +530,7 @@ export function AuthPage({
       const { error: magicError } = await supabase.auth.signInWithOtp({
         email: cleanEmail,
         options: {
-          emailRedirectTo: `${window.location.origin}/`,
+          emailRedirectTo: getAuthRedirectUrl("/"),
         },
       });
 
@@ -607,7 +607,7 @@ export function AuthPage({
     setLoading(true);
 
     try {
-      const redirectUrl = `${window.location.origin}/`;
+      const redirectUrl = getAuthRedirectUrl("/");
 
       // Call our resilient edge function first which handles rate-limits gracefully
       let edgeResult: {
@@ -636,18 +636,6 @@ export function AuthPage({
 
       if (edgeResult?.success) {
         setEmail(cleanEmail);
-        if (edgeResult.rate_limited && edgeResult.email_otp) {
-          // Mail server rate limit detected, but we generated the OTP and reset link directly!
-          setToken(edgeResult.email_otp);
-          if (edgeResult.action_link) setDirectResetUrl(edgeResult.action_link);
-          setIsManualCode(true);
-          setStep("reset");
-          setInfo(
-            `Email dispatch was rate-limited by the mail server, but we generated your secure verification code (${edgeResult.email_otp}). You can set your new password below immediately.`
-          );
-          return;
-        }
-
         setResendCooldown(15);
         setStep("forgot_sent");
         return;
@@ -731,6 +719,9 @@ export function AuthPage({
     try {
       // Manual verification code branch
       if (isManualCode && trimmedToken) {
+        try {
+          sessionStorage.setItem("supabase_auth_recovery_active", "true");
+        } catch { /* ignore */ }
         const { error: otpError } = await supabase.auth.verifyOtp({
           email: cleanEmail,
           token: trimmedToken,

@@ -185,6 +185,65 @@ export interface AuditResult {
     detail: string;
   };
   clientReport?: ClientSeoAuditReport;
+  sfData?: SfPageData;
+}
+
+export interface SfIssueItem {
+  id: string;
+  category: string;
+  status: "pass" | "warn" | "fail" | "info";
+  label: string;
+  detail: string;
+  value?: string;
+}
+
+export interface SfPageData {
+  statusCode: number;
+  contentType: string;
+  indexability: "Indexable" | "Non-Indexable";
+  indexabilityStatus: string;
+  titlePx: number;
+  descriptionPx: number;
+  metaKeywords: string | null;
+  canonicalType: "self-referencing" | "canonicalised" | "missing" | "multiple" | "invalid";
+  directives: string[];
+  wordCount: number;
+  textRatio: number;
+  contentHash: string;
+  simhashHex: string;
+  fleschScore: number;
+  isSoft404: boolean;
+  hasLoremIpsum: boolean;
+  isSpaShell: boolean;
+  crawlDepth: number;
+  inlinksCount: number;
+  uniqueInlinksCount: number;
+  outlinksCount: number;
+  uniqueOutlinksCount: number;
+  externalOutlinksCount: number;
+  linkScore: number;
+  closestSimilarityMatch: { url: string; similarity: number } | null;
+  nearDuplicatesCount: number;
+  lastModified: string | null;
+  redirectUrl: string | null;
+  redirectType: string;
+  crawlTimestamp: string;
+  hreflangs: { lang: string; href: string; source: "html" | "header" }[];
+  pagination: { next: string | null; prev: string | null };
+  imageDetails: {
+    src: string;
+    alt: string;
+    width: string;
+    height: string;
+    loading: string;
+    isModernFormat: boolean;
+  }[];
+  backgroundImages: string[];
+  customExtractions: { name: string; values: string[] }[];
+  customSearchMatches: { name: string; mode: "contains" | "does-not-contain"; matched: boolean; occurrences: number }[];
+  sfIssues: SfIssueItem[];
+  inlinkSources?: { sourceUrl: string; anchorText: string; rel: string }[];
+  linksTruncated?: boolean;
 }
 
 export interface AuditRow {
@@ -236,9 +295,6 @@ export interface SitemapExtractionResult {
 }
 
 export interface CustomExtractionFields {
-  metaTitle: boolean;
-  metaDescription: boolean;
-  h1: boolean;
   h2: boolean;
   canonical: boolean;
   robotsMeta: boolean;
@@ -250,9 +306,6 @@ export interface CustomExtractionFields {
 }
 
 export const DEFAULT_EXTRACTION_FIELDS: CustomExtractionFields = {
-  metaTitle: true,
-  metaDescription: true,
-  h1: true,
   h2: true,
   canonical: true,
   robotsMeta: true,
@@ -264,9 +317,6 @@ export const DEFAULT_EXTRACTION_FIELDS: CustomExtractionFields = {
 };
 
 export const EXTRACTION_FIELD_LABELS: Record<keyof CustomExtractionFields, string> = {
-  metaTitle: "Meta Title",
-  metaDescription: "Meta Description",
-  h1: "H1 Headings",
   h2: "H2 Headings",
   canonical: "Canonical URL",
   robotsMeta: "Robots Meta Tag",
@@ -279,9 +329,6 @@ export const EXTRACTION_FIELD_LABELS: Record<keyof CustomExtractionFields, strin
 
 export interface CustomAuditPage {
   url: string;
-  title: string | null;
-  description: string | null;
-  h1: string[];
   h2: string[];
   canonical: string | null;
   robotsMeta: string | null;
@@ -291,7 +338,7 @@ export interface CustomAuditData {
   pages: CustomAuditPage[];
   missingAlt: { page: string; src: string }[];
   redirects: { source: string; target: string | null; status: number }[];
-  duplicates: { type: "title" | "description" | "h1"; value: string; pages: string[] }[];
+  duplicates: { type: "h2" | "canonical"; value: string; pages: string[] }[];
   trackingCodes: { type: string; id: string | null; pages: string[] }[];
   forms: { page: string; action: string; method: string }[];
 }
@@ -606,6 +653,36 @@ export interface RedirectExtractionResult {
   redirectLoopsCount?: number;
   entries: RedirectingLinkEntry[];
   discoveredUrls?: string[];
+  warnings?: string[];
+  error?: string;
+  durationMs: number;
+}
+
+export interface MetaExtractionEntry {
+  url: string;
+  finalUrl: string;
+  statusCode: number;
+  title: string | null;
+  titleLength: number;
+  description: string | null;
+  descriptionLength: number;
+  h1: string | null;
+  h1List: string[];
+  h1Count: number;
+  canonical?: string | null;
+  error?: string;
+}
+
+export interface MetaExtractionResult {
+  success: boolean;
+  totalRequested: number;
+  totalProcessed: number;
+  missingTitleCount: number;
+  missingDescriptionCount: number;
+  missingH1Count: number;
+  multipleH1Count: number;
+  failedCount: number;
+  entries: MetaExtractionEntry[];
   warnings?: string[];
   error?: string;
   durationMs: number;

@@ -268,7 +268,7 @@ export function AuditForm({
                 <div className="flex items-center gap-1.5">
                   <Settings className={`w-4 h-4 ${mode === "custom" ? "text-teal-600" : "text-slate-400"}`} />
                   <span className={`text-xs font-bold ${mode === "custom" ? "text-slate-900" : "text-slate-700"}`}>
-                    Custom Extraction
+                    Custom Audit
                   </span>
                 </div>
                 <span
