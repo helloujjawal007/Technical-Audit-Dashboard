@@ -545,7 +545,7 @@ async function fetchSitemap(origin: string): Promise<{ content: string | null; u
           "Accept-Encoding": "gzip, deflate, br",
           "Connection": "keep-alive",
         },
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(4000),
       });
       if (res.ok) {
         const text = await res.text();
@@ -593,7 +593,7 @@ export async function getOriginMetadata(origin: string): Promise<{
             "Accept-Encoding": "gzip, deflate, br",
             "Connection": "keep-alive",
           },
-          signal: AbortSignal.timeout(8000),
+          signal: AbortSignal.timeout(4000),
         }).then((r) => r.response).catch(() => null),
         fetchSitemap(origin),
       ]);
@@ -651,7 +651,7 @@ async function fetchSitemapContent(url: string): Promise<string | null> {
   try {
     const { response: res } = await safeFetchWithSsrfCheck(url, {
       headers: { "User-Agent": "SEO-Audit-Bot/1.0" },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(4000),
     });
     if (res.ok) {
       const text = await res.text();
@@ -815,7 +815,7 @@ async function checkLinkStatus(href: string, text: string): Promise<InternalLink
     const { response: res, finalUrl, redirectChain } = await safeFetchWithSsrfCheck(href, {
       method: "HEAD",
       headers: { "User-Agent": "SEO-Audit-Bot/1.0" },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(4000),
     });
 
     if (redirectChain.length > 1 && finalUrl && finalUrl !== href) {
@@ -880,7 +880,7 @@ async function checkWwwConsistency(origin: string): Promise<{ checked: boolean; 
 
 async function checkInternalLinkStatuses(internalLinks: { href: string; text: string }[], maxLinks: number): Promise<InternalLinkStatus[]> {
   const uniqueLinks = [...new Map(internalLinks.map((l) => [l.href, l])).values()].slice(0, maxLinks);
-  const CONCURRENCY = 10;
+  const CONCURRENCY = 20;
   const results: InternalLinkStatus[] = [];
   for (let i = 0; i < uniqueLinks.length; i += CONCURRENCY) {
     const chunk = uniqueLinks.slice(i, i + CONCURRENCY);
@@ -1440,9 +1440,8 @@ async function auditSinglePage(
 
   const { doc, text } = stripHtml(pageHtml);
 
-  // Run Screaming Frog parity checks on full DOM before header/footer/nav stripping
-  const sfDoc = parseHTML(pageHtml).document;
-  const fullAllLinks = Array.from(sfDoc.querySelectorAll("a[href]"));
+  // Run Screaming Frog parity checks on full DOM before header/footer/nav stripping (reuses doc without re-parsing HTML)
+  const fullAllLinks = Array.from(doc.querySelectorAll("a[href]"));
   const sfOutlinkEdges: { targetUrl: string; anchorText: string; rel: string; isInternal: boolean }[] = [];
   for (const a of fullAllLinks.slice(0, 5000)) {
     const rawHref = (a.getAttribute("href") || "").trim();
@@ -1470,7 +1469,7 @@ async function auditSinglePage(
       statusText: pageOk ? "OK" : `HTTP ${pageStatus}`,
       contentType: pageHeaders["content-type"] || "text/html",
       html: pageHtml,
-      doc: sfDoc,
+      doc,
       bodyText: text,
       headers: pageHeaders,
       responseTimeMs,
@@ -2334,7 +2333,8 @@ async function auditSinglePage(
   // ===== NEW: Google property detection =====
   const googleProps = detectGoogleProperties(pageHtml);
 
-  // ===== Internal link status & broken link checking =====
+  // Run internal link status checks and www-consistency check in parallel
+  const wwwConsistencyPromise = checkWwwConsistency(parsed.origin);
   let internalLinkStatuses: InternalLinkStatus[] = [];
   if (internalLinks.length > 0 && auditDepth !== "basic") {
     internalLinkStatuses = await checkInternalLinkStatuses(
@@ -2566,7 +2566,7 @@ async function auditSinglePage(
     checks.push({ id: "breadcrumbs", label: "Breadcrumb Navigation", category: "technical", status: "info", detail: "No breadcrumb navigation or BreadcrumbList schema detected on this URL." });
   }
 
-  const wwwConsistency = await checkWwwConsistency(parsed.origin);
+  const wwwConsistency = await wwwConsistencyPromise;
   if (wwwConsistency.checked) {
     checks.push({
       id: "www-consistency",
@@ -2982,9 +2982,14 @@ export async function handleSeoAudit(body: Record<string, unknown>) {
     ? body.timeBudgetMs
     : 315_000; // Leave ~45s buffer inside 360s Vercel maxDuration
 
-  // Multi-URL batch handling with concurrent worker pool (concurrency: 12)
+  // Multi-URL batch handling with concurrent worker pool (concurrency: 24)
   if (rawUrls.length > 1 || (Array.isArray(body.urls) && mode === "multiple")) {
-    const BATCH_CONCURRENCY = 12;
+    // Pre-warm origin metadata cache once so 24 workers don't stampede robots.txt/sitemap.xml
+    try {
+      await getOriginMetadata(new URL(normalizeUrl(rawUrls[0])).origin);
+    } catch { /* ignore */ }
+
+    const BATCH_CONCURRENCY = 24;
     const batchStartTime = Date.now();
     const results: AuditResult[] = [];
     let nextIdx = 0;
