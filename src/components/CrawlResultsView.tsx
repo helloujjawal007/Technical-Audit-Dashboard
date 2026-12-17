@@ -2,7 +2,7 @@ import { useState, useMemo } from "react";
 import { Download, ChevronDown, ChevronRight, Loader2, CheckCircle2, XCircle, AlertCircle, FileSpreadsheet, FileText, ExternalLink, Search, Pause, ListFilter, AlertTriangle, Link2, Zap, ChevronLeft, Wrench, Copy } from "lucide-react";
 import type { CrawlPageResult, AuditResult, CheckResult } from "@/types";
 import { scoreColor, CATEGORY_META, STATUS_META } from "@/types";
-import { generateCrawlCsv, downloadCsv, downloadExcel, generateIssueCsv, generateDuplicateMissingCsv, generateRedirectedInternalLinksCsv, getRedirectedInternalLinks, generateSingleIssueUrlsCsv, downloadMultiTabWorkbook, type WorkbookSheet } from "@/lib/csv";
+import { generateCrawlCsv, downloadCsv, downloadExcel, generateIssueCsv, generateDuplicateMissingCsv, generateRedirectedInternalLinksCsv, getRedirectedInternalLinks, generateSingleIssueUrlsCsv, downloadMultiTabWorkbook, buildIssueCsvFilename, type WorkbookSheet } from "@/lib/csv";
 import { ResultsView } from "@/components/ResultsView";
 import { ClientAuditReport } from "@/components/ClientAuditReport";
 import { CopyButton } from "@/components/CopyButton";
@@ -508,14 +508,14 @@ export function CrawlResultsView({
                   };
                 }),
               ];
-              downloadMultiTabWorkbook(`${safeName}-issues-by-tab.xls`, sheets);
+              downloadMultiTabWorkbook(`${safeName}-issues-by-tab.xlsx`, sheets);
             }}
             disabled={issues.length === 0}
             className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm"
             title="Export all issues with one dedicated tab per issue"
           >
             <FileSpreadsheet className="w-4 h-4" />
-            1 Issue / Tab (.xls)
+            1 Issue / Tab (.xlsx)
           </button>
           <button
             onClick={
@@ -900,7 +900,7 @@ export function CrawlResultsView({
                       onClick={(e) => {
                         e.stopPropagation();
                         downloadCsv(
-                          `${safeName}-${issueKey}-urls.csv`,
+                          buildIssueCsvFilename(check.label, safeName),
                           generateSingleIssueUrlsCsv(
                             issueKey,
                             check.label,

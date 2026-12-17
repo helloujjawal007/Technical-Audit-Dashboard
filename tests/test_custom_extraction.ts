@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { parseHTML } from "linkedom";
 import { runCustomExtraction, runCustomSearch } from "../server/checks/customExtraction.js";
+import fs from "node:fs";
+import { execSync } from "node:child_process";
 import { csvEscape, generateMultiTabWorkbookXml } from "../src/lib/csv.js";
+import { generateXlsxBytes } from "../src/lib/xlsx.js";
 import { validateWebsiteUrl } from "../server/ssrfValidator.js";
 import type { PageCheckInput } from "../server/checks/types.js";
 
@@ -53,6 +56,20 @@ assert.ok(xml.includes('<Worksheet ss:Name="Issues Overview">'));
 assert.ok(xml.includes('<Worksheet ss:Name="Title Tag Too Long Invalid">'));
 assert.ok(xml.includes('<Worksheet ss:Name="Title Tag Too Long Invalid (2)">'));
 assert.ok(xml.includes("&apos;=CMD(&apos;calc&apos;)"));
+
+// 4b. Real .xlsx ZIP archive generation with multiple tabs
+const xlsxBytes = generateXlsxBytes([
+  { name: "Issues Summary", headers: ["#", "Issue", "Count"], rows: [[1, "Title Too Long", 2]] },
+  { name: "Title Too Long", headers: ["#", "URL"], rows: [[1, "https://example.com/a"], [2, "=CMD()"]] },
+  { name: "404 Not Found", headers: ["#", "URL"], rows: [[1, "https://example.com/missing"]] },
+]);
+fs.writeFileSync("/tmp/test_multi_tab.xlsx", xlsxBytes);
+execSync("unzip -t /tmp/test_multi_tab.xlsx", { stdio: "pipe" });
+const workbookXml = execSync("unzip -p /tmp/test_multi_tab.xlsx xl/workbook.xml", { encoding: "utf8" });
+assert.ok(workbookXml.includes('name="Issues Summary"'));
+assert.ok(workbookXml.includes('name="Title Too Long"'));
+assert.ok(workbookXml.includes('name="404 Not Found"'));
+fs.unlinkSync("/tmp/test_multi_tab.xlsx");
 
 // 5. SSRF regression check
 const ssrfRes = await validateWebsiteUrl("http://127.0.0.1:8080/admin");

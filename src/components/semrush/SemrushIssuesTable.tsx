@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import type { AuditResult, CheckResult } from "@/types";
 import { getIssueGuidance, type SemrushBottleneck } from "./semrushTypes";
-import { csvEscape, downloadCsv, generateSingleIssueUrlsCsv, downloadMultiTabWorkbook, type WorkbookSheet } from "@/lib/csv";
+import { csvEscape, downloadCsv, generateSingleIssueUrlsCsv, downloadMultiTabWorkbook, buildIssueCsvFilename, type WorkbookSheet } from "@/lib/csv";
 
 function extractAffectedUrlsForCheck(check: CheckResult, result: AuditResult, pageUrl: string): string[] {
   const urls = new Set<string>();
@@ -220,7 +220,7 @@ export function SemrushIssuesTable({
     const host = (() => {
       try { return new URL(url).hostname; } catch { return "site"; }
     })();
-    downloadMultiTabWorkbook(`${host}-issues-by-tab.xls`, sheets);
+    downloadMultiTabWorkbook(`${host}-issues-by-tab.xlsx`, sheets);
   };
 
   return (
@@ -313,7 +313,7 @@ export function SemrushIssuesTable({
               title="Download an Excel workbook with one named tab per issue"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Export Multi-Tab (.xls)</span>
+              <span>Export Multi-Tab (.xlsx)</span>
             </button>
           </div>
         </div>
@@ -485,7 +485,7 @@ export function SemrushIssuesTable({
                                   try { return new URL(url).hostname; } catch { return "site"; }
                                 })();
                                 downloadCsv(
-                                  `${host}-${check.id}-urls.csv`,
+                                  buildIssueCsvFilename(check.label, host),
                                   generateSingleIssueUrlsCsv(
                                     check.id,
                                     check.label,
@@ -540,7 +540,7 @@ export function SemrushIssuesTable({
                                         try { return new URL(url).hostname; } catch { return "site"; }
                                       })();
                                       downloadCsv(
-                                        `${host}-${check.id}-urls.csv`,
+                                        buildIssueCsvFilename(check.label, host),
                                         generateSingleIssueUrlsCsv(
                                           check.id,
                                           check.label,

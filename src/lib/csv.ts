@@ -1,5 +1,6 @@
 import type { AuditResult, CrawlPageResult, InternalLinkStatus } from "../types.js";
 import { getIssueCatalogEntry } from "./issueCatalog.js";
+import { generateXlsxBytes } from "./xlsx.js";
 
 const UTF8_BOM = "\uFEFF";
 
@@ -432,9 +433,11 @@ export function generateMultiTabWorkbookXml(sheets: WorkbookSheet[]): string {
 }
 
 export function downloadMultiTabWorkbook(filename: string, sheets: WorkbookSheet[]): void {
-  const xml = generateMultiTabWorkbookXml(sheets);
-  const safeName = filename.endsWith(".xls") ? filename : filename.replace(/\.[^.]+$/, "") + ".xls";
-  const blob = new Blob([xml], { type: "application/vnd.ms-excel;charset=utf-8;" });
+  const bytes = generateXlsxBytes(sheets);
+  const safeName = filename.endsWith(".xlsx") ? filename : filename.replace(/\.[^.]+$/, "") + ".xlsx";
+  const blob = new Blob([bytes.buffer as ArrayBuffer], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -443,6 +446,21 @@ export function downloadMultiTabWorkbook(filename: string, sheets: WorkbookSheet
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+export function buildIssueCsvFilename(issueLabel: string, host?: string): string {
+  const cleanIssue = issueLabel
+    .replace(/[^a-zA-Z0-9\s-]/g, " ")
+    .trim()
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .slice(0, 60) || "issue";
+  const cleanHost = (host || "")
+    .replace(/^https?:\/\//i, "")
+    .replace(/[^a-zA-Z0-9.-]/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  return cleanHost ? `${cleanIssue}_${cleanHost}.csv` : `${cleanIssue}.csv`;
 }
 
 export function generateSingleIssueUrlsCsv(

@@ -15,7 +15,7 @@ import {
   Download,
 } from "lucide-react";
 import type { SemrushBottleneck } from "./semrushTypes";
-import { downloadCsv, generateSingleIssueUrlsCsv } from "@/lib/csv";
+import { downloadCsv, generateSingleIssueUrlsCsv, buildIssueCsvFilename } from "@/lib/csv";
 
 interface SemrushFixModalProps {
   bottleneck: SemrushBottleneck | null;
@@ -195,7 +195,7 @@ export function SemrushFixModal({
                   type="button"
                   onClick={() =>
                     downloadCsv(
-                      `${check.id}-affected-urls.csv`,
+                      buildIssueCsvFilename(check.label),
                       generateSingleIssueUrlsCsv(
                         check.id,
                         check.label,

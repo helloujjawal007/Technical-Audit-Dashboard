@@ -10,6 +10,7 @@ import { SCREAMING_FROG_CATEGORIES, getIssueCatalogEntry, type ScreamingFrogCate
 import {
   downloadCsv,
   downloadMultiTabWorkbook,
+  buildIssueCsvFilename,
   generateSfTabCsv,
   generateIssuesOverviewCsv,
   generateSingleIssueUrlsCsv,
@@ -636,12 +637,12 @@ export function ScreamingFrogExplorer({ pages, baseUrl }: ScreamingFrogExplorerP
                           ]),
                         })),
                       ];
-                      downloadMultiTabWorkbook(`${hostSlug}-issues-by-tab.xls`, sheets);
+                      downloadMultiTabWorkbook(`${hostSlug}-issues-by-tab.xlsx`, sheets);
                       setShowExportMenu(false);
                     }}
                     className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100"
                   >
-                    Multi-Tab Issues Workbook (.xls)
+                    Multi-Tab Issues Workbook (.xlsx)
                   </button>
                   {[
                     { label: "Crawl Overview Summary", fn: () => downloadCsv(`${hostSlug}-crawl-overview.csv`, generateCrawlOverviewCsv(completedPages)) },
@@ -726,7 +727,7 @@ export function ScreamingFrogExplorer({ pages, baseUrl }: ScreamingFrogExplorerP
                             onClick={(e) => {
                               e.stopPropagation();
                               downloadCsv(
-                                `${hostSlug}-${iss.id}-urls.csv`,
+                                buildIssueCsvFilename(iss.label, hostSlug),
                                 generateSingleIssueUrlsCsv(iss.id, iss.label, iss.entries)
                               );
                             }}
@@ -771,7 +772,7 @@ export function ScreamingFrogExplorer({ pages, baseUrl }: ScreamingFrogExplorerP
                                 type="button"
                                 onClick={() =>
                                   downloadCsv(
-                                    `${hostSlug}-${iss.id}-urls.csv`,
+                                    buildIssueCsvFilename(iss.label, hostSlug),
                                     generateSingleIssueUrlsCsv(iss.id, iss.label, iss.entries)
                                   )
                                 }
