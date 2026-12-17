@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, lazy, Suspense } from "react";
 import { AlertCircle, Loader2, History, Ghost, BarChart3, ArrowLeft, CheckCircle2, FileCode2, ArrowRightLeft, FileText } from "lucide-react";
-import { supabase } from "@/lib/supabase";
+import { supabase, HISTORY_SUMMARY_COLUMNS } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import { isSuperAdminUser } from "@/lib/admin";
 import { invokeEdgeFunction } from "@/lib/api";
@@ -233,14 +233,14 @@ function App() {
 
     const { data, error } = await supabase
       .from("seo_audits")
-      .select("*")
+      .select(HISTORY_SUMMARY_COLUMNS)
       .eq("user_id", user.id)
       .gte("created_at", threeMonthsAgoIso)
       .order("created_at", { ascending: false })
       .limit(500);
 
     if (!error && data) {
-      setAudits(data as AuditRow[]);
+      setAudits(data.map((r) => ({ ...r, checks: null, result_data: null })) as AuditRow[]);
     }
     setLoadingHistory(false);
   }, [user]);
@@ -688,8 +688,26 @@ function App() {
       if (related.length > 1) {
         setView("crawl");
         setCrawlBaseUrl(audit.url);
+
+        // Lazy-fetch full result_data/checks in one batch query for rows missing payload
+        let hydratedRelated = related;
+        const missingIds = related.filter((r) => r.status === "completed" && !r.result_data).map((r) => r.id);
+        if (missingIds.length > 0) {
+          const { data: fullRows } = await supabase
+            .from("seo_audits")
+            .select("id, checks, result_data")
+            .in("id", missingIds.slice(0, 200));
+          if (fullRows) {
+            const fullMap = new Map(fullRows.map((fr) => [fr.id, fr]));
+            hydratedRelated = related.map((r) => {
+              const found = fullMap.get(r.id);
+              return found ? { ...r, checks: found.checks, result_data: found.result_data } : r;
+            });
+          }
+        }
+
         setCrawlPages(
-          related.map((p) => ({
+          hydratedRelated.map((p) => ({
             url: p.url,
             status: p.status === "completed" ? "completed" : p.status === "failed" ? "failed" : "pending",
             result: p.result_data || (p.score !== null ? ({
@@ -702,8 +720,8 @@ function App() {
           }))
         );
         setCrawlProgress({
-          completed: related.filter((p) => p.status === "completed").length,
-          total: related.length,
+          completed: hydratedRelated.filter((p) => p.status === "completed").length,
+          total: hydratedRelated.length,
         });
         setIsCrawling(false);
         return;
@@ -712,10 +730,22 @@ function App() {
 
     setView("single");
 
-    if (audit.status === "completed" && audit.result_data) {
-      setResult(audit.result_data);
-    } else if (audit.status === "completed" && audit.checks) {
-      const checks = audit.checks as unknown as AuditResult["checks"];
+    let fullAudit = audit;
+    if (audit.status === "completed" && !audit.result_data && !audit.checks) {
+      const { data: fullRow } = await supabase
+        .from("seo_audits")
+        .select("id, checks, result_data")
+        .eq("id", audit.id)
+        .maybeSingle();
+      if (fullRow) {
+        fullAudit = { ...audit, checks: fullRow.checks, result_data: fullRow.result_data };
+      }
+    }
+
+    if (fullAudit.status === "completed" && fullAudit.result_data) {
+      setResult(fullAudit.result_data);
+    } else if (fullAudit.status === "completed" && fullAudit.checks) {
+      const checks = fullAudit.checks as unknown as AuditResult["checks"];
       setResult({
         score: audit.score || 0,
         title: audit.title,

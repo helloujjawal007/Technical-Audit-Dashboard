@@ -74,6 +74,9 @@ export const authStorageAdapter: SupportedStorage = {
   },
 };
 
+export const HISTORY_SUMMARY_COLUMNS =
+  "id, url, status, score, title, description, error, audit_type, audit_depth, user_id, created_at, updated_at";
+
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
     persistSession: true,

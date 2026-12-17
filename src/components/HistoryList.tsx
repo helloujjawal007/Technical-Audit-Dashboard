@@ -86,7 +86,7 @@ export function HistoryList({ audits, onSelect, selectedId, onDelete, onRefresh,
     const interval = setInterval(async () => {
       const { data } = await supabase
         .from("seo_audits")
-        .select("id, status, score, title, description, checks, result_data, error, audit_type, updated_at")
+        .select("id, status, score, title, description, error, audit_type, updated_at")
         .in("id", pending.map((a) => a.id));
 
       if (data && data.length > 0) {

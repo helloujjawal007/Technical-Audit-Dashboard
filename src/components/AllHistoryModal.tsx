@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { X, Clock, Trash2, ChevronRight, Loader2, Globe, List, FileSearch, FlaskConical } from "lucide-react";
-import { supabase } from "@/lib/supabase";
+import { supabase, HISTORY_SUMMARY_COLUMNS } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import { scoreColor, type AuditRow } from "@/types";
 
@@ -79,13 +79,13 @@ export function AllHistoryModal({ open, onClose, onSelect, onDelete }: AllHistor
 
     supabase
       .from("seo_audits")
-      .select("*")
+      .select(HISTORY_SUMMARY_COLUMNS)
       .eq("user_id", user.id)
       .gte("created_at", threeMonthsAgo.toISOString())
       .order("created_at", { ascending: false })
       .limit(2000)
       .then(({ data }) => {
-        setAllAudits((data as AuditRow[]) || []);
+        setAllAudits((data?.map((r) => ({ ...r, checks: null, result_data: null })) as AuditRow[]) || []);
         setLoading(false);
       });
   }, [open, user]);
