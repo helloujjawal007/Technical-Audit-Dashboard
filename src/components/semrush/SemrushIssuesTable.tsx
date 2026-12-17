@@ -191,25 +191,27 @@ export function SemrushIssuesTable({
   const handleExportMultiTab = () => {
     const sheets: WorkbookSheet[] = [
       {
-        name: "Issues Overview",
-        headers: ["Issue", "Severity", "Category", "Detail", "Impact Boost", "URLs Affected"],
-        rows: filteredIssues.map((i) => [
+        name: "Issues Summary",
+        headers: ["#", "Issue Name", "Severity", "Category", "URLs Affected", "What Is Wrong", "Why It Matters", "How To Fix"],
+        rows: filteredIssues.map((i, idx) => [
+          idx + 1,
           i.check.label,
-          i.severity,
+          i.severity === "error" ? "Critical" : i.severity === "warning" ? "Warning" : "Notice",
           i.check.category,
-          i.check.detail,
-          `+${i.guidance.impactBoost}%`,
           i.affectedUrls.length,
+          i.check.detail,
+          i.guidance.whyItMatters,
+          i.guidance.howToFix,
         ]),
       },
       ...filteredIssues.map((i) => ({
         name: i.check.label,
-        headers: ["Affected URL", "Issue", "Severity", "Category", "Detail", "How To Fix"],
-        rows: i.affectedUrls.map((u) => [
+        headers: ["#", "Affected Page URL", "Issue", "Severity", "What Is Wrong", "How To Fix"],
+        rows: i.affectedUrls.map((u, idx) => [
+          idx + 1,
           u,
           i.check.label,
-          i.severity,
-          i.check.category,
+          i.severity === "error" ? "Critical" : i.severity === "warning" ? "Warning" : "Notice",
           i.check.detail,
           i.guidance.howToFix,
         ]),

@@ -2,7 +2,7 @@ import { useState, useMemo } from "react";
 import { Download, ChevronDown, ChevronRight, Loader2, CheckCircle2, XCircle, AlertCircle, FileSpreadsheet, FileText, ExternalLink, Search, Pause, ListFilter, AlertTriangle, Link2, Zap, ChevronLeft, Wrench, Copy } from "lucide-react";
 import type { CrawlPageResult, AuditResult, CheckResult } from "@/types";
 import { scoreColor, CATEGORY_META, STATUS_META } from "@/types";
-import { generateCrawlCsv, downloadCsv, downloadExcel, generateIssueCsv, generateDuplicateMissingCsv, generateRedirectedInternalLinksCsv, getRedirectedInternalLinks, generateSingleIssueUrlsCsv } from "@/lib/csv";
+import { generateCrawlCsv, downloadCsv, downloadExcel, generateIssueCsv, generateDuplicateMissingCsv, generateRedirectedInternalLinksCsv, getRedirectedInternalLinks, generateSingleIssueUrlsCsv, downloadMultiTabWorkbook, type WorkbookSheet } from "@/lib/csv";
 import { ResultsView } from "@/components/ResultsView";
 import { ClientAuditReport } from "@/components/ClientAuditReport";
 import { CopyButton } from "@/components/CopyButton";
@@ -468,6 +468,54 @@ export function CrawlResultsView({
           >
             <Download className="w-4 h-4" />
             Redirecting Links CSV ({redirectedInternalLinks.length})
+          </button>
+          <button
+            onClick={() => {
+              const sheets: WorkbookSheet[] = [
+                {
+                  name: "Issues Summary",
+                  headers: ["#", "Issue Name", "Severity", "Category", "Affected URLs", "What It Means", "How To Fix"],
+                  rows: issues.map(({ check, urls: issueUrls }, idx) => {
+                    const g = guidanceFor(check);
+                    return [
+                      idx + 1,
+                      check.label,
+                      check.status === "fail" ? "Critical" : "Warning",
+                      check.category,
+                      issueUrls.length,
+                      g.explanation,
+                      g.fix,
+                    ];
+                  }),
+                },
+                ...issues.map(({ check, urls: issueUrls }) => {
+                  const g = guidanceFor(check);
+                  return {
+                    name: check.label,
+                    headers: ["#", "Affected Page URL", "Issue", "What Is Wrong", "How To Fix", "Inlinks Count", "Pages Linking Here"],
+                    rows: issueUrls.map((u, idx) => {
+                      const inlinks = inlinksMap.get(normalizeLinkKey(u)) || [];
+                      return [
+                        idx + 1,
+                        u,
+                        check.label,
+                        g.explanation,
+                        g.fix,
+                        inlinks.length,
+                        inlinks.slice(0, 10).map((il) => il.sourceUrl).join(" | "),
+                      ];
+                    }),
+                  };
+                }),
+              ];
+              downloadMultiTabWorkbook(`${safeName}-issues-by-tab.xls`, sheets);
+            }}
+            disabled={issues.length === 0}
+            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm"
+            title="Export all issues with one dedicated tab per issue"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            1 Issue / Tab (.xls)
           </button>
           <button
             onClick={

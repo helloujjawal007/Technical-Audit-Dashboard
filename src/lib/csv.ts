@@ -370,20 +370,37 @@ export function generateMultiTabWorkbookXml(sheets: WorkbookSheet[]): string {
     .map((sheet) => {
       const tabName = escapeXmlCell(sanitizeSheetName(sheet.name, usedNames));
       const allRows = [sheet.headers, ...sheet.rows];
+
+      // Compute readable column widths (in pt) from header + sample row lengths
+      const colCount = sheet.headers.length;
+      const colWidths: number[] = Array.from({ length: colCount }, (_, cIdx) => {
+        let maxLen = String(sheet.headers[cIdx] ?? "").length;
+        for (let r = 0; r < Math.min(sheet.rows.length, 50); r++) {
+          const valLen = String(sheet.rows[r]?.[cIdx] ?? "").length;
+          if (valLen > maxLen) maxLen = valLen;
+        }
+        return Math.max(70, Math.min(360, maxLen * 6.2 + 18));
+      });
+      const columnsXml = colWidths
+        .map((w) => `<Column ss:AutoFitWidth="0" ss:Width="${w.toFixed(1)}"/>`)
+        .join("");
+
       const rowsXml = allRows
         .map((row, rIdx) => {
+          const isHeader = rIdx === 0;
+          const styleId = isHeader ? "Header" : rIdx % 2 === 0 ? "RowAlt" : "Row";
           const cellsXml = row
             .map((cell) => {
-              const isNum = typeof cell === "number" && Number.isFinite(cell) && rIdx > 0;
+              const isNum = typeof cell === "number" && Number.isFinite(cell) && !isHeader;
               const type = isNum ? "Number" : "String";
               const val = isNum ? String(cell) : escapeXmlCell(cell);
-              return `<Cell${rIdx === 0 ? ' ss:StyleID="Header"' : ""}><Data ss:Type="${type}">${val}</Data></Cell>`;
+              return `<Cell ss:StyleID="${styleId}"><Data ss:Type="${type}">${val}</Data></Cell>`;
             })
             .join("");
-          return `<Row>${cellsXml}</Row>`;
+          return `<Row${isHeader ? ' ss:Height="24"' : ""}>${cellsXml}</Row>`;
         })
         .join("");
-      return `<Worksheet ss:Name="${tabName}"><Table>${rowsXml}</Table></Worksheet>`;
+      return `<Worksheet ss:Name="${tabName}"><Table>${columnsXml}${rowsXml}</Table></Worksheet>`;
     })
     .join("");
 
@@ -392,7 +409,23 @@ export function generateMultiTabWorkbookXml(sheets: WorkbookSheet[]): string {
 <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
  xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
  <Styles>
-  <Style ss:ID="Header"><Font ss:Bold="1"/></Style>
+  <Style ss:ID="Header">
+   <Alignment ss:Vertical="Center" ss:WrapText="1"/>
+   <Font ss:Bold="1" ss:Color="#FFFFFF" ss:Size="10"/>
+   <Interior ss:Color="#1E293B" ss:Pattern="Solid"/>
+   <Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#0F172A"/></Borders>
+  </Style>
+  <Style ss:ID="Row">
+   <Alignment ss:Vertical="Top" ss:WrapText="1"/>
+   <Font ss:Size="10" ss:Color="#1E293B"/>
+   <Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/></Borders>
+  </Style>
+  <Style ss:ID="RowAlt">
+   <Alignment ss:Vertical="Top" ss:WrapText="1"/>
+   <Font ss:Size="10" ss:Color="#1E293B"/>
+   <Interior ss:Color="#F8FAFC" ss:Pattern="Solid"/>
+   <Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/></Borders>
+  </Style>
  </Styles>
  ${worksheetsXml}
 </Workbook>`;
