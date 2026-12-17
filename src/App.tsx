@@ -396,9 +396,9 @@ function App() {
     let nextIndex = 0;
     let hitTimeBudget = false;
     const auditStartTime = Date.now();
-    // 24 parallel workers + 6-minute (360s) time budget for full website audits
+    // 24 parallel workers + 30-minute client budget so all sitemap pages can complete
     const CONCURRENCY = 24;
-    const FULL_AUDIT_TIME_BUDGET_MS = 6 * 60 * 1000;
+    const FULL_AUDIT_TIME_BUDGET_MS = 30 * 60 * 1000;
 
     const checkPaused = async () => {
       while (pauseRef.current && !cancelRef.current) {

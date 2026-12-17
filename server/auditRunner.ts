@@ -10,6 +10,7 @@ import {
   type PageGraphNode,
   type LinkEdge,
 } from "./checks/index.js";
+import { extractSitemapUrls as extractAllFromSitemap } from "./sitemapExtractor.js";
 import { getIssueCatalogEntry } from "../src/lib/issueCatalog.js";
 
 export type NonAuditableReason = "client-rendered" | "waf-challenge" | "default-hosting" | "parked-domain";
@@ -630,11 +631,6 @@ export async function getOriginMetadata(origin: string): Promise<{
   return fetchPromise;
 }
 
-// Check if the XML is a sitemap index (links to other sitemaps) vs a urlset (actual page URLs)
-function isSitemapIndex(xml: string): boolean {
-  return /<sitemapindex[\s>]/i.test(xml);
-}
-
 // Extract all URLs from a sitemap (handles both urlset and sitemapindex)
 function extractSitemapUrls(xml: string): string[] {
   const urls: string[] = [];
@@ -661,70 +657,20 @@ async function fetchSitemapContent(url: string): Promise<string | null> {
   return null;
 }
 
-// Recursively resolve sitemaps: if root is a sitemap index, fetch child sitemaps (up to maxChildSitemaps = 100)
-async function resolveAllSitemapUrls(rootXml: string, rootUrl: string, maxChildSitemaps: number = 100): Promise<{ urls: string[]; sitemapsChecked: string[] }> {
-  const sitemapsChecked: string[] = [rootUrl];
-  const pageUrls: string[] = [];
-  const seen = new Set<string>();
-
-  const normalizeUrlKey = (u: string) => {
-    try {
-      const parsed = new URL(u);
-      if (parsed.pathname.length > 1 && parsed.pathname.endsWith("/")) {
-        parsed.pathname = parsed.pathname.slice(0, -1);
-      }
-      return parsed.href.toLowerCase();
-    } catch {
-      return u.toLowerCase().replace(/\/+$/, "");
+// Recursively resolve ALL sitemaps via sitemapExtractor (supports gzip, nested indexes, parallel fetch, up to 5M URLs)
+async function resolveAllSitemapUrls(rootXml: string, rootUrl: string): Promise<{ urls: string[]; sitemapsChecked: string[] }> {
+  try {
+    const res = await extractAllFromSitemap({
+      xml: rootXml,
+      sitemapUrl: rootUrl,
+    });
+    if (res.urlStrings.length > 0) {
+      return { urls: res.urlStrings, sitemapsChecked: res.sitemapsChecked };
     }
-  };
-
-  if (!isSitemapIndex(rootXml)) {
-    // It's a urlset - extract page URLs directly
-    for (const u of extractSitemapUrls(rootXml)) {
-      const key = normalizeUrlKey(u);
-      if (!seen.has(key)) { seen.add(key); pageUrls.push(u); }
-    }
-    return { urls: pageUrls, sitemapsChecked };
+  } catch (err) {
+    console.warn("sitemapExtractor fallback in resolveAllSitemapUrls:", err);
   }
-
-  // Layer 1: sitemap index - get child sitemap URLs
-  const childSitemapUrls = extractSitemapUrls(rootXml);
-  let childLinksTraversed = 0;
-
-  // Layer 2: fetch child sitemaps up to maxChildSitemaps (7)
-  for (const childUrl of childSitemapUrls) {
-    if (childLinksTraversed >= maxChildSitemaps) break;
-    childLinksTraversed++;
-    sitemapsChecked.push(childUrl);
-    const childXml = await fetchSitemapContent(childUrl);
-    if (!childXml) continue;
-
-    if (isSitemapIndex(childXml)) {
-      // Nested sitemap index - continue digging up to remaining allowance of 7 sitemap links
-      const grandchildUrls = extractSitemapUrls(childXml);
-      for (const gUrl of grandchildUrls) {
-        if (childLinksTraversed >= maxChildSitemaps) break;
-        childLinksTraversed++;
-        sitemapsChecked.push(gUrl);
-        const gXml = await fetchSitemapContent(gUrl);
-        if (gXml) {
-          for (const u of extractSitemapUrls(gXml)) {
-            const key = normalizeUrlKey(u);
-            if (!seen.has(key)) { seen.add(key); pageUrls.push(u); }
-          }
-        }
-      }
-    } else {
-      // Child is a urlset - extract page URLs
-      for (const u of extractSitemapUrls(childXml)) {
-        const key = normalizeUrlKey(u);
-        if (!seen.has(key)) { seen.add(key); pageUrls.push(u); }
-      }
-    }
-  }
-
-  return { urls: pageUrls, sitemapsChecked };
+  return { urls: extractSitemapUrls(rootXml), sitemapsChecked: [rootUrl] };
 }
 
 // ===== Noindex detection =====
@@ -1156,7 +1102,7 @@ async function discoverCustomUrls(seedUrl: string, sitemapContent: string | null
   const queue = [seedUrl];
 
   if (sitemapContent && sitemapUrl) {
-    const crawled = await resolveAllSitemapUrls(sitemapContent, sitemapUrl, 100);
+    const crawled = await resolveAllSitemapUrls(sitemapContent, sitemapUrl);
     if (crawled.urls.length >= 50) return [...new Set(crawled.urls)].slice(0, MAX_DISCOVERED_URLS);
     for (const u of crawled.urls) {
       if (!seen.has(u) && seen.size < MAX_DISCOVERED_URLS) {
@@ -3422,7 +3368,7 @@ export async function handleSeoAudit(body: Record<string, unknown>) {
       // Crawl ONLY the exact sitemap URL that the user entered (up to 100 child sitemaps)
       const directSitemapContent = await fetchSitemapContent(targetUrl);
       if (directSitemapContent) {
-        const resolved = await resolveAllSitemapUrls(directSitemapContent, targetUrl, 100);
+        const resolved = await resolveAllSitemapUrls(directSitemapContent, targetUrl);
         urls = resolved.urls;
         sitemapsChecked = resolved.sitemapsChecked;
       }
@@ -3442,7 +3388,7 @@ export async function handleSeoAudit(body: Record<string, unknown>) {
 
     // Otherwise, if a general domain was provided, look up origin sitemap
     if (sitemapContent) {
-      const resolved = await resolveAllSitemapUrls(sitemapContent, sitemapUrl || "", 100);
+      const resolved = await resolveAllSitemapUrls(sitemapContent, sitemapUrl || "");
       urls = resolved.urls;
       sitemapsChecked = resolved.sitemapsChecked;
     }
