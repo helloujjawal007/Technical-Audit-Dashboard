@@ -8,6 +8,7 @@ interface HistoryListProps {
   onSelect: (audit: AuditRow, domainAudits?: AuditRow[]) => void;
   selectedId: string | null;
   onDelete: (id: string) => void;
+  onDeleteMany?: (ids: string[]) => Promise<void> | void;
   onRefresh: () => void;
   activeTab?: string;
   onTabChange?: (tab: string) => void;
@@ -68,14 +69,42 @@ function groupByDate(audits: AuditRow[]): { label: string; audits: AuditRow[] }[
   return Array.from(groups.entries()).map(([label, groupedAudits]) => ({ label, audits: groupedAudits }));
 }
 
-export function HistoryList({ audits, onSelect, selectedId, onDelete, onRefresh, activeTab: externalActiveTab, onTabChange }: HistoryListProps) {
+export function HistoryList({ audits, onSelect, selectedId, onDelete, onDeleteMany, onRefresh, activeTab: externalActiveTab, onTabChange }: HistoryListProps) {
   const [pollingIds, setPollingIds] = useState<Set<string>>(new Set());
   const [internalActiveTab, setInternalActiveTab] = useState<string>("single");
+  const [selectMode, setSelectMode] = useState(false);
+  const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
+  const [deleting, setDeleting] = useState(false);
 
   const activeTab = externalActiveTab !== undefined ? externalActiveTab : internalActiveTab;
   const setActiveTab = (tab: string) => {
     setInternalActiveTab(tab);
     onTabChange?.(tab);
+  };
+
+  const toggleCheckedIds = (ids: string[]) => {
+    setCheckedIds((prev) => {
+      const next = new Set(prev);
+      const allPresent = ids.every((id) => next.has(id));
+      if (allPresent) ids.forEach((id) => next.delete(id));
+      else ids.forEach((id) => next.add(id));
+      return next;
+    });
+  };
+
+  const handleBulkDelete = async () => {
+    const ids = Array.from(checkedIds);
+    if (ids.length === 0) return;
+    if (!window.confirm(`Permanently delete ${ids.length} selected audit(s)? This cannot be undone.`)) return;
+    setDeleting(true);
+    try {
+      if (onDeleteMany) await onDeleteMany(ids);
+      else for (const id of ids) onDelete(id);
+      setCheckedIds(new Set());
+      setSelectMode(false);
+    } finally {
+      setDeleting(false);
+    }
   };
 
   useEffect(() => {
@@ -180,6 +209,41 @@ export function HistoryList({ audits, onSelect, selectedId, onDelete, onRefresh,
       </div>
 
       {/* CONTENT for active tab */}
+      {tabAudits.length > 0 && (
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectMode((v) => !v);
+              setCheckedIds(new Set());
+            }}
+            className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+          >
+            {selectMode ? "Cancel Select" : "Select Multiple"}
+          </button>
+          {selectMode && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => toggleCheckedIds(tabAudits.map((a) => a.id))}
+                className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+              >
+                {tabAudits.every((a) => checkedIds.has(a.id)) ? "Unselect All" : "Select All"}
+              </button>
+              {checkedIds.size > 0 && (
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={handleBulkDelete}
+                  className="px-2 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+                >
+                  {deleting ? "Deleting..." : `Delete (${checkedIds.size})`}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       {tabAudits.length === 0 ? (
         <div className="text-center py-8 px-4">
           <p className="text-sm text-slate-400">No {TYPE_TABS.find((t) => t.key === activeTab)?.label || ""} audits yet.</p>
@@ -196,11 +260,25 @@ export function HistoryList({ audits, onSelect, selectedId, onDelete, onRefresh,
                   {formatDateGroup(latest.created_at)} · {domainAudits.length} {domainAudits.length === 1 ? "page" : "pages"}
                 </p>
                 <div
-                  onClick={() => onSelect(latest, domainAudits)}
+                  onClick={() =>
+                    selectMode
+                      ? toggleCheckedIds(domainAudits.map((a) => a.id))
+                      : onSelect(latest, domainAudits)
+                  }
                   className={`group flex items-center gap-2.5 p-2.5 rounded-lg cursor-pointer border transition-all ${
                     isSelected ? "bg-blue-50 border-blue-200" : "bg-white border-slate-100 hover:border-slate-200 hover:bg-slate-50"
                   }`}
                 >
+                  {selectMode && (
+                    <input
+                      type="checkbox"
+                      checked={domainAudits.every((a) => checkedIds.has(a.id))}
+                      onChange={() => toggleCheckedIds(domainAudits.map((a) => a.id))}
+                      onClick={(e) => e.stopPropagation()}
+                      aria-label={`Select ${domain}`}
+                      className="rounded border-slate-300 text-rose-600 focus:ring-rose-500"
+                    />
+                  )}
                   <div className="flex-shrink-0">
                     {isPolling ? (
                       <Loader2 className="w-8 h-8 p-1.5 rounded-lg bg-slate-100 text-slate-500 animate-spin" />
@@ -223,9 +301,9 @@ export function HistoryList({ audits, onSelect, selectedId, onDelete, onRefresh,
                   <button
                     onClick={(event) => {
                       event.stopPropagation();
-                      for (const a of domainAudits) {
-                        onDelete(a.id);
-                      }
+                      const ids = domainAudits.map((a) => a.id);
+                      if (onDeleteMany) onDeleteMany(ids);
+                      else for (const id of ids) onDelete(id);
                     }}
                     className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-slate-400 hover:text-rose-500 hover:bg-rose-50 transition-all"
                     aria-label="Delete audit"
@@ -251,11 +329,21 @@ export function HistoryList({ audits, onSelect, selectedId, onDelete, onRefresh,
                   return (
                     <div
                       key={audit.id}
-                      onClick={() => onSelect(audit)}
+                      onClick={() => (selectMode ? toggleCheckedIds([audit.id]) : onSelect(audit))}
                       className={`group flex items-center gap-2.5 p-2.5 rounded-lg cursor-pointer border transition-all ${
                         isSelected ? "bg-blue-50 border-blue-200" : "bg-white border-slate-100 hover:border-slate-200 hover:bg-slate-50"
                       }`}
                     >
+                      {selectMode && (
+                        <input
+                          type="checkbox"
+                          checked={checkedIds.has(audit.id)}
+                          onChange={() => toggleCheckedIds([audit.id])}
+                          onClick={(e) => e.stopPropagation()}
+                          aria-label={`Select ${shortUrl(audit.url)}`}
+                          className="rounded border-slate-300 text-rose-600 focus:ring-rose-500"
+                        />
+                      )}
                       <div className="flex-shrink-0">
                         {isPolling ? (
                           <Loader2 className="w-8 h-8 p-1.5 rounded-lg bg-slate-100 text-slate-500 animate-spin" />

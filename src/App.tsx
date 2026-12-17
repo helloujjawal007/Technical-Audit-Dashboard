@@ -780,14 +780,33 @@ function App() {
     }
   };
 
-  const handleDelete = async (id: string) => {
-    await supabase.from("seo_audits").delete().eq("id", id);
-    setAudits((prev) => prev.filter((a) => a.id !== id));
-    if (selected?.id === id) {
+  const handleDeleteMany = async (ids: string[]) => {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return;
+
+    for (let i = 0; i < uniqueIds.length; i += 200) {
+      const chunk = uniqueIds.slice(i, i + 200);
+      let query = supabase.from("seo_audits").delete().in("id", chunk);
+      if (user?.id) query = query.eq("user_id", user.id);
+      const { error: delError } = await query;
+      if (delError) {
+        console.error("Failed to permanently delete audit history:", delError);
+        setError(`Failed to delete selected history: ${delError.message}`);
+        return;
+      }
+    }
+
+    const idSet = new Set(uniqueIds);
+    setAudits((prev) => prev.filter((a) => !idSet.has(a.id)));
+    if (selected?.id && idSet.has(selected.id)) {
       setSelected(null);
       setResult(null);
     }
     await refreshCreditUsage();
+  };
+
+  const handleDelete = async (id: string) => {
+    await handleDeleteMany([id]);
   };
 
   if (sharedLoading) {
@@ -1201,6 +1220,7 @@ function App() {
                           onSelect={handleSelect}
                           selectedId={selected?.id || null}
                           onDelete={handleDelete}
+                          onDeleteMany={handleDeleteMany}
                           onRefresh={fetchAudits}
                           activeTab={historyTab}
                           onTabChange={setHistoryTab}
@@ -1295,6 +1315,7 @@ function App() {
             onClose={() => setShowAllHistory(false)}
             onSelect={handleSelect}
             onDelete={handleDelete}
+            onDeleteMany={handleDeleteMany}
           />
         </Suspense>
       )}
