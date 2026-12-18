@@ -27,7 +27,7 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
   const [targetUrl, setTargetUrl] = useState("");
   const [batchUrlsInput, setBatchUrlsInput] = useState("");
   const [maxPages, setMaxPages] = useState<number>(5000000);
-  const [statusFilter, setStatusFilter] = useState<"all" | "301" | "302" | "other" | "chains" | "loops">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "301" | "302" | "404" | "4xx" | "other" | "chains" | "loops">("all");
   const [loading, setLoading] = useState(false);
   const [progressText, setProgressText] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
@@ -272,7 +272,9 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
     return result.entries.filter((entry) => {
       if (statusFilter === "301" && entry.statusCode !== 301) return false;
       if (statusFilter === "302" && entry.statusCode !== 302) return false;
-      if (statusFilter === "other" && (entry.statusCode === 301 || entry.statusCode === 302)) return false;
+      if (statusFilter === "404" && entry.statusCode !== 404 && entry.finalStatusCode !== 404) return false;
+      if (statusFilter === "4xx" && entry.statusCode < 400 && (entry.finalStatusCode ?? 0) < 400) return false;
+      if (statusFilter === "other" && (entry.statusCode === 301 || entry.statusCode === 302 || entry.statusCode >= 400)) return false;
       if (statusFilter === "chains" && entry.hops < 2) return false;
       if (statusFilter === "loops" && !entry.isLoop) return false;
       if (!q) return true;
@@ -575,6 +577,18 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
                 {result.uniqueInternalLinksChecked} Unique Links Checked
               </span>
 
+              {(result.total404Links ?? 0) > 0 && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-100 text-rose-800 text-xs font-extrabold border border-rose-200/70">
+                  {result.total404Links} 404 Link{result.total404Links === 1 ? "" : "s"}
+                </span>
+              )}
+
+              {(result.totalBrokenLinks ?? 0) > (result.total404Links ?? 0) && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-50 text-rose-700 text-xs font-bold border border-rose-200/70">
+                  {result.totalBrokenLinks} Broken (4xx/5xx)
+                </span>
+              )}
+
               {(result.redirectChainsCount ?? 0) > 0 && (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-100 text-orange-800 text-xs font-bold border border-orange-200/70">
                   {result.redirectChainsCount} Chain{result.redirectChainsCount === 1 ? "" : "s"} (2+ hops)
@@ -651,7 +665,7 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
                 />
               </div>
               <div className="inline-flex p-0.5 bg-slate-100 rounded-xl border border-slate-200 text-[11px] font-bold flex-wrap">
-                {(["all", "301", "302", "other", "chains", "loops"] as const).map((f) => (
+                {(["all", "301", "302", "404", "4xx", "other", "chains", "loops"] as const).map((f) => (
                   <button
                     key={f}
                     type="button"
@@ -669,11 +683,13 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
                       ? "All Status"
                       : f === "other"
                         ? "307/308"
-                        : f === "chains"
-                          ? "Chains (2+)"
-                          : f === "loops"
-                            ? "Loops"
-                            : f}
+                        : f === "4xx"
+                          ? "4xx/5xx"
+                          : f === "chains"
+                            ? "Chains (2+)"
+                            : f === "loops"
+                              ? "Loops"
+                              : f}
                   </button>
                 ))}
               </div>
@@ -743,7 +759,7 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
                               <div className="flex items-center gap-1 flex-wrap">
                                 <span
                                   className={`inline-flex items-center px-2 py-0.5 rounded-md font-bold text-[10px] ${
-                                    entry.isLoop
+                                    entry.isLoop || entry.statusCode >= 400 || (entry.finalStatusCode ?? 0) >= 400
                                       ? "bg-rose-100 text-rose-800"
                                       : entry.statusCode === 301 || entry.statusCode === 308
                                         ? "bg-amber-100 text-amber-800"
@@ -751,6 +767,9 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
                                   }`}
                                 >
                                   {entry.statusCode}
+                                  {entry.finalStatusCode && entry.finalStatusCode >= 400 && entry.statusCode < 400
+                                    ? ` -> ${entry.finalStatusCode}`
+                                    : ""}
                                   {entry.hops > 1 ? ` (${entry.hops} hops)` : ""}
                                 </span>
                                 {entry.isLoop && (

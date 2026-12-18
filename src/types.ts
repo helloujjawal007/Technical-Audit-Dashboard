@@ -633,6 +633,7 @@ export interface RedirectingLinkEntry {
   pageUrl: string;
   redirectingUrl: string;
   statusCode: number;
+  finalStatusCode?: number;
   redirectTarget: string;
   finalUrl: string;
   hops: number;
@@ -649,6 +650,8 @@ export interface RedirectExtractionResult {
   failedPagesCount?: number;
   uniqueInternalLinksChecked: number;
   totalRedirectingLinks: number;
+  totalBrokenLinks?: number;
+  total404Links?: number;
   redirectChainsCount?: number;
   redirectLoopsCount?: number;
   entries: RedirectingLinkEntry[];

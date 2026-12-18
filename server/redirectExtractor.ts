@@ -12,7 +12,9 @@ export interface ExtractRedirectsOptions {
 
 interface RedirectProbeResult {
   isRedirect: boolean;
+  isBroken: boolean;
   statusCode: number;
+  finalStatusCode: number;
   redirectTarget: string;
   finalUrl: string;
   hops: number;
@@ -169,6 +171,7 @@ async function probeRedirectStatus(targetUrl: string): Promise<RedirectProbeResu
   const chain: RedirectHop[] = [];
   const visited = new Set<string>([currentUrl]);
 
+  let finalStatusCode = 0;
   for (let i = 0; i < maxHops; i++) {
     let res: Response | null = null;
     try {
@@ -207,6 +210,10 @@ async function probeRedirectStatus(targetUrl: string): Promise<RedirectProbeResu
 
     const isRedirect = res.status >= 300 && res.status < 400;
     const location = res.headers.get("location");
+    if (hops === 0 && !isRedirect) {
+      firstStatusCode = res.status;
+    }
+    finalStatusCode = res.status;
 
     if (isRedirect && location) {
       let nextUrl: string;
@@ -241,8 +248,10 @@ async function probeRedirectStatus(targetUrl: string): Promise<RedirectProbeResu
 
   return {
     isRedirect: hops > 0 && firstStatusCode >= 300 && firstStatusCode < 400,
+    isBroken: firstStatusCode >= 400 || finalStatusCode >= 400,
     statusCode: firstStatusCode,
-    redirectTarget: firstTarget,
+    finalStatusCode,
+    redirectTarget: firstTarget || (firstStatusCode >= 400 ? `(HTTP ${firstStatusCode} Broken)` : ""),
     finalUrl: currentUrl,
     hops,
     isLoop,
@@ -511,20 +520,26 @@ export async function extractRedirectingLinks(
     );
   }
 
-  // 4. Build (pageUrl, redirectingUrl) output entries
+  // 4. Build (pageUrl, redirectingUrl / broken 404/4xx) output entries
   const entries: RedirectingLinkEntry[] = [];
   const seenPairs = new Set<string>();
+  let totalRedirectingLinks = 0;
+  let totalBrokenLinks = 0;
+  let total404Links = 0;
   let redirectChainsCount = 0;
   let redirectLoopsCount = 0;
 
   for (const occ of pageLinkOccurrences) {
     const probe = probeCache.get(occ.linkUrl);
-    if (!probe || !probe.isRedirect) continue;
+    if (!probe || (!probe.isRedirect && !probe.isBroken)) continue;
 
     const pairKey = `${occ.pageUrl}|||${occ.linkUrl}`;
     if (seenPairs.has(pairKey)) continue;
     seenPairs.add(pairKey);
 
+    if (probe.isRedirect) totalRedirectingLinks++;
+    if (probe.isBroken) totalBrokenLinks++;
+    if (probe.statusCode === 404 || probe.finalStatusCode === 404) total404Links++;
     if (probe.hops >= 2) redirectChainsCount++;
     if (probe.isLoop) redirectLoopsCount++;
 
@@ -532,6 +547,7 @@ export async function extractRedirectingLinks(
       pageUrl: occ.pageUrl,
       redirectingUrl: occ.linkUrl,
       statusCode: probe.statusCode,
+      finalStatusCode: probe.finalStatusCode || undefined,
       redirectTarget: probe.redirectTarget,
       finalUrl: probe.finalUrl,
       hops: probe.hops,
@@ -548,7 +564,9 @@ export async function extractRedirectingLinks(
     pagesScanned: successfulPages,
     failedPagesCount: failedPagesCount > 0 ? failedPagesCount : undefined,
     uniqueInternalLinksChecked: probeCache.size,
-    totalRedirectingLinks: entries.length,
+    totalRedirectingLinks,
+    totalBrokenLinks,
+    total404Links,
     redirectChainsCount,
     redirectLoopsCount,
     entries,
