@@ -10,6 +10,7 @@ import { executeDirectOdAudit } from "./directOdAudit.js";
 import { extractSitemapUrls } from "./sitemapExtractor.js";
 import { extractRedirectingLinks } from "./redirectExtractor.js";
 import { extractMetaForUrls } from "./metaExtractor.js";
+import { runSuperCustomAudit } from "./superCustomAudit.js";
 import { validateWebsiteUrl, validateCallbackUrl } from "./ssrfValidator.js";
 import type { AuditResult, OdAuditRequest } from "../src/types.js";
 
@@ -250,7 +251,8 @@ export function devBackendPlugin(): Plugin {
           !url.startsWith("/api/seo-audit") &&
           !url.startsWith("/api/extract-sitemap") &&
           !url.startsWith("/api/extract-redirects") &&
-          !url.startsWith("/api/extract-meta")
+          !url.startsWith("/api/extract-meta") &&
+          !url.startsWith("/api/super-custom-audit")
         ) {
           return next();
         }
@@ -635,6 +637,21 @@ export function devBackendPlugin(): Plugin {
 
             const result = await extractMetaForUrls({ urls, maxUrls });
             return sendJson(res, result.success ? 200 : 422, result);
+          }
+
+          // 2e. Super Custom Pages Audit (isolated)
+          if (endpoint === "super-custom-audit" || endpoint === "api/super-custom-audit" || url.startsWith("/api/super-custom-audit")) {
+            if (req.method !== "POST") {
+              return sendJson(res, 405, { success: false, error: "Method Not Allowed. Use POST." });
+            }
+            const { data: body, error: parseError } = await parseJsonBody(req);
+            if (parseError) {
+              return sendJson(res, 400, { success: false, error: parseError });
+            }
+            const targetUrl = typeof body.url === "string" && body.url.trim() ? body.url.trim() : "https://signeasy.com/home-page";
+            const maxPages = typeof body.maxPages === "number" && Number.isFinite(body.maxPages) ? body.maxPages : 500;
+            const result = await runSuperCustomAudit({ url: targetUrl, maxPages });
+            return sendJson(res, 200, result);
           }
 
           // 3. Generate & Download Audit PDF on Disk

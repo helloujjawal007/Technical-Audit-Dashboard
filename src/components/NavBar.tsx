@@ -7,9 +7,10 @@ import {
   History,
   Zap,
   Radio,
+  Sparkles,
 } from "lucide-react";
 
-export type NavPage = "audit" | "site-dashboard" | "od-jobs";
+export type NavPage = "audit" | "super-custom" | "site-dashboard" | "od-jobs";
 
 interface NavBarProps {
   userName: string;
@@ -30,6 +31,7 @@ interface NavBarProps {
 
 const NAV_ITEMS: { key: NavPage; label: string; icon: typeof FileSearch; superAdminOnly?: boolean }[] = [
   { key: "audit", label: "Audit Studio", icon: FileSearch },
+  { key: "super-custom", label: "Super Custom Pages", icon: Sparkles },
   { key: "site-dashboard", label: "Site Dashboard", icon: LayoutDashboard, superAdminOnly: true },
   { key: "od-jobs", label: "OD Queue", icon: Radio, superAdminOnly: true },
 ];

@@ -31,6 +31,7 @@ const AllHistoryModal = lazy(() => import("@/components/AllHistoryModal").then((
 const StealthQueueModal = lazy(() => import("@/components/StealthQueueModal").then((m) => ({ default: m.StealthQueueModal })));
 const AccountModal = lazy(() => import("@/components/AccountModal").then((m) => ({ default: m.AccountModal })));
 const OdJobsView = lazy(() => import("@/components/OdJobsView").then((m) => ({ default: m.OdJobsView })));
+const SuperCustomPages = lazy(() => import("@/components/SuperCustomPages").then((m) => ({ default: m.SuperCustomPages })));
 
 function normalizeUrl(raw: string): string {
   let u = raw.trim();
@@ -974,6 +975,19 @@ function App() {
               Dismiss
             </button>
           </div>
+        )}
+
+        {/* Super Custom Pages Mode (100% Isolated) */}
+        {activeNav === "super-custom" && (
+          <Suspense
+            fallback={
+              <div className="flex items-center justify-center py-24">
+                <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
+              </div>
+            }
+          >
+            <SuperCustomPages />
+          </Suspense>
         )}
 
         {/* OD Queue Mode (Super Admin Only) */}
