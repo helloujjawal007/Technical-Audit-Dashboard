@@ -48,7 +48,6 @@ export function SemrushHeader({
   const score = result.score || 0;
   let grade = "A";
   let gradeText = "Exceptional Technical Health";
-  let gradeBadgeColor = "bg-emerald-500/20 text-emerald-300 border-emerald-500/30";
 
   if (score >= 90) {
     grade = "A+";
@@ -59,15 +58,12 @@ export function SemrushHeader({
   } else if (score >= 65) {
     grade = "B";
     gradeText = "Good, Moderate Remediation Needed";
-    gradeBadgeColor = "bg-blue-500/20 text-blue-300 border-blue-500/30";
   } else if (score >= 50) {
     grade = "C";
     gradeText = "Needs Technical Optimization";
-    gradeBadgeColor = "bg-amber-500/20 text-amber-300 border-amber-500/30";
   } else {
     grade = "D";
     gradeText = "Critical SEO Deficits Present";
-    gradeBadgeColor = "bg-rose-500/20 text-rose-300 border-rose-500/30";
   }
 
   // SEMrush Competitive Benchmarks (Top 10% average is 92%, Industry median is 74%)
@@ -75,20 +71,17 @@ export function SemrushHeader({
   const industryAverage = 74;
 
   return (
-    <div className="rounded-3xl bg-gradient-to-br from-slate-950 via-[#111322] to-[#1c1836] text-white p-6 sm:p-8 shadow-xl border border-slate-800/80 relative overflow-hidden space-y-6">
-      {/* Background ambient lighting */}
-      <div className="absolute top-0 right-1/4 w-96 h-96 bg-orange-500/10 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-0 right-0 w-80 h-80 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-
+    <div className="rounded-xl bg-slate-900 text-white p-6 border border-slate-800 space-y-6">
       {/* Top Bar: URL + Action Buttons */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 relative z-10">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1.5 min-w-0 flex-1">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-orange-500 text-white shadow-xs">
-              SEMrush Pro Audit
+          <div className="flex items-center gap-2 flex-wrap text-xs">
+            <span className="font-bold text-orange-400">
+              Semrush Site Audit
             </span>
-            <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${gradeBadgeColor}`}>
-              Grade {grade} • {gradeText}
+            <span aria-hidden="true" className="text-slate-600">·</span>
+            <span className="font-medium text-slate-300">
+              Grade {grade} · {gradeText}
             </span>
           </div>
 

@@ -9,6 +9,7 @@ import {
   FileEdit,
   ListChecks,
   FileText,
+  ClipboardList,
 } from "lucide-react";
 import { Checklist } from "@/components/Checklist";
 import { SocialPreviewCard } from "@/components/SocialPreviewCard";
@@ -21,6 +22,16 @@ import { InternalLinkStatusPanel } from "@/components/InternalLinkStatusPanel";
 import { type AuditResult, type CustomAuditData } from "@/types";
 import { SendToOutreachModal } from "@/components/SendToOutreachModal";
 import { ClientAuditReport } from "@/components/ClientAuditReport";
+import { ActionChecklistPanel } from "@/components/ActionChecklistPanel";
+import {
+  SuiteSwitcher,
+  getStoredAuditSuite,
+  setStoredAuditSuite,
+  type AuditSuite,
+} from "@/components/SuiteSwitcher";
+import { ScreamingFrogExplorer } from "@/components/crawl/ScreamingFrogExplorer";
+import { AhrefsSiteAuditView } from "@/components/ahrefs/AhrefsSiteAuditView";
+import type { CrawlPageResult } from "@/types";
 
 // SEMrush Extended Suite
 import {
@@ -41,6 +52,7 @@ interface ResultsViewProps {
   result: AuditResult;
   url: string;
   auditId?: string;
+  selectedSuites?: AuditSuite[];
   onDelete?: () => void;
   onCreateSiteDashboard?: (url: string, title?: string | null) => void;
 }
@@ -55,6 +67,7 @@ type SemrushTab =
   | "performance"
   | "content"
   | "checklist"
+  | "action-checklist"
   | "files"
   | "custom-audit";
 
@@ -81,6 +94,7 @@ const SEMRUSH_TABS: TabMeta[] = [
   { id: "performance", label: "Core Web Vitals & Speed", icon: Gauge },
   { id: "content", label: "Content & Keywords", icon: FileEdit },
   { id: "checklist", label: "Remediation Checklist", icon: ListChecks },
+  { id: "action-checklist", label: "Action Checklist", icon: ClipboardList },
   { id: "files", label: "Crawler Files", icon: FileText },
   { id: "custom-audit", label: "Custom Audit", icon: Layers },
 ];
@@ -89,12 +103,48 @@ export function ResultsView({
   result,
   url,
   auditId,
+  selectedSuites,
   onDelete,
   onCreateSiteDashboard,
 }: ResultsViewProps) {
+  const [activeSuite, setActiveSuite] = useState<AuditSuite>(() => {
+    const stored = getStoredAuditSuite();
+    if (selectedSuites && selectedSuites.length > 0 && !selectedSuites.includes(stored)) {
+      return selectedSuites[0];
+    }
+    return stored;
+  });
   const [tab, setTab] = useState<SemrushTab>("overview");
   const [selectedPillarId, setSelectedPillarId] = useState<SemrushPillarId>("crawlability");
   const [activeFixBottleneck, setActiveFixBottleneck] = useState<SemrushBottleneck | null>(null);
+
+  useEffect(() => {
+    if (selectedSuites && selectedSuites.length > 0 && !selectedSuites.includes(activeSuite)) {
+      setActiveSuite(selectedSuites[0]);
+    }
+  }, [selectedSuites, activeSuite]);
+
+  const handleSuiteChange = (next: AuditSuite) => {
+    setActiveSuite(next);
+    setStoredAuditSuite(next);
+  };
+
+  const singlePageCrawl = useMemo<CrawlPageResult[]>(
+    () => [
+      {
+        url: result.url || url,
+        status: "completed",
+        result,
+        error: null,
+      },
+    ],
+    [result, url]
+  );
+
+  const activeIssueCount = useMemo(
+    () => (result.checks || []).filter((c) => c.status === "fail" || c.status === "warn").length,
+    [result.checks]
+  );
 
   // Outreach & Webhook states
   const [showOutreachModal, setShowOutreachModal] = useState(false);
@@ -151,7 +201,29 @@ export function ResultsView({
   };
 
   return (
-    <div className="space-y-6 animate-fade-in">
+    <div className="space-y-5 animate-fade-in">
+      {/* Industry Suite Switcher: Screaming Frog | Ahrefs | Semrush */}
+      <SuiteSwitcher
+        activeSuite={activeSuite}
+        onChange={handleSuiteChange}
+        selectedSuites={selectedSuites}
+        urlCount={1}
+        issueCount={activeIssueCount}
+      />
+
+      {/* SCREAMING FROG SUITE */}
+      {activeSuite === "screaming-frog" && (
+        <ScreamingFrogExplorer pages={singlePageCrawl} baseUrl={result.url || url} />
+      )}
+
+      {/* AHREFS SUITE */}
+      {activeSuite === "ahrefs" && (
+        <AhrefsSiteAuditView pages={singlePageCrawl} baseUrl={result.url || url} />
+      )}
+
+      {/* SEMRUSH SUITE */}
+      {activeSuite === "semrush" && (
+        <>
       {/* 1. SEMrush Executive Header & Competitive Benchmark */}
       <SemrushHeader
         result={result}
@@ -163,7 +235,7 @@ export function ResultsView({
       />
 
       {/* 2. SEMrush Organized Tab Navigation Bar */}
-      <div className="flex gap-1.5 overflow-x-auto pb-1.5 border-b border-slate-200/80 print:hidden scrollbar-none">
+      <div className="flex gap-1.5 overflow-x-auto pb-1.5 border-b border-slate-200 print:hidden scrollbar-none">
         {SEMRUSH_TABS.filter((t) => t.id !== "custom-audit" || Boolean(result.customAudit)).map((t) => {
           const Icon = t.icon;
           const isActive = tab === t.id;
@@ -173,18 +245,18 @@ export function ResultsView({
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer active:scale-95 ${
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
                 isActive
-                  ? "bg-slate-900 text-white shadow-md shadow-slate-900/15"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                  ? "bg-orange-600 text-white border-orange-600"
+                  : "bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:border-slate-300"
               }`}
             >
-              <Icon className={`w-3.5 h-3.5 ${isActive ? "text-orange-400" : "text-slate-400"}`} />
+              <Icon className={`w-3.5 h-3.5 ${isActive ? "text-white" : "text-slate-400"}`} />
               <span>{t.label}</span>
               {badgeVal !== null && (
                 <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                    isActive ? "bg-orange-500 text-white" : "bg-slate-200 text-slate-700"
+                  className={`text-[11px] font-mono tabular-nums ${
+                    isActive ? "text-orange-100" : "text-slate-400"
                   }`}
                 >
                   {badgeVal}
@@ -291,6 +363,14 @@ export function ResultsView({
           <Checklist checks={result.checks} auditId={auditId} />
         )}
 
+        {/* Tab 8b: Generalized Action Checklist */}
+        {tab === "action-checklist" && (
+          <ActionChecklistPanel
+            pages={[{ url: result.url || url, result }]}
+            baseUrl={result.url || url}
+          />
+        )}
+
         {/* Tab 9: Crawler Files */}
         {tab === "files" && (
           <div className="space-y-6">
@@ -308,6 +388,8 @@ export function ResultsView({
           <CustomAuditPanel data={result.customAudit} />
         )}
       </div>
+        </>
+      )}
 
       {/* 4. Interactive "Why & How to Fix" Prescription Modal */}
       <SemrushFixModal

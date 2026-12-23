@@ -1,6 +1,7 @@
 import { parseHTML } from "linkedom";
 import { safeFetchWithSsrfCheck } from "./ssrfValidator.js";
 import { extractSitemapUrls } from "./sitemapExtractor.js";
+import { runWithCrawlLimits } from "./concurrencyLimiter.js";
 
 export type SuperCustomPriority = "Serious" | "Next" | "Small";
 
@@ -181,7 +182,11 @@ export async function runSuperCustomAudit(options: {
   const targetUrl = /^https?:\/\//i.test(rawInput) ? rawInput : `https://${rawInput}`;
   const parsedRoot = new URL(targetUrl);
   const origin = parsedRoot.origin;
-  const maxPages = Math.min(Math.max(1, options.maxPages || 500), 2000);
+  // maxPages <= 0 (default) means crawl ALL URLs discovered in the site's sitemaps
+  const rawMax = typeof options.maxPages === "number" && Number.isFinite(options.maxPages) ? Math.floor(options.maxPages) : 0;
+  const crawlAllSitemap = rawMax <= 0;
+  const maxPages = crawlAllSitemap ? Number.POSITIVE_INFINITY : Math.max(1, rawMax);
+  const maxLinkDiscovery = crawlAllSitemap ? 2000 : maxPages;
   const TIME_BUDGET_MS = 310_000;
 
   const issueMap = new Map<string, SuperCustomAffectedUrl[]>();
@@ -194,13 +199,17 @@ export async function runSuperCustomAudit(options: {
     issueMap.get(issueId)!.push({ url, evidence });
   };
 
-  // 1. Discover URLs from sitemap
+  // 1. Discover ALL URLs from all site sitemaps (robots.txt, sitemap.xml, sitemap_index.xml, wp-sitemap.xml, .xml.gz)
   const sitemapEntryMap = new Map<string, string | null>();
   const discoveredUrls: string[] = [targetUrl];
   const queuedSet = new Set<string>([normalizeKey(targetUrl)]);
+  let sitemapUrlCount = 0;
 
   try {
-    const sm = await extractSitemapUrls({ sitemapUrl: `${origin}/sitemap.xml`, maxUrls: maxPages });
+    const sm = await extractSitemapUrls({
+      url: origin,
+      maxUrls: crawlAllSitemap ? undefined : maxPages,
+    });
     if (sm.success) {
       for (const entry of sm.urls) {
         const key = normalizeKey(entry.loc);
@@ -208,6 +217,7 @@ export async function runSuperCustomAudit(options: {
         if (!queuedSet.has(key) && discoveredUrls.length < maxPages) {
           queuedSet.add(key);
           discoveredUrls.push(entry.loc);
+          sitemapUrlCount++;
         }
       }
     }
@@ -246,10 +256,12 @@ export async function runSuperCustomAudit(options: {
       const pageUrl = discoveredUrls[idx];
 
       try {
-        const { response: res, finalUrl } = await safeFetchWithSsrfCheck(pageUrl, {
-          headers: BROWSER_HEADERS,
-          signal: AbortSignal.timeout(12000),
-        });
+        const { response: res, finalUrl } = await runWithCrawlLimits(pageUrl, () =>
+          safeFetchWithSsrfCheck(pageUrl, {
+            headers: BROWSER_HEADERS,
+            signal: AbortSignal.timeout(12000),
+          })
+        );
         if (!res.ok) {
           failedPages++;
           if (res.status === 404 || res.status >= 400) {
@@ -434,9 +446,12 @@ export async function runSuperCustomAudit(options: {
             if (/^https?:\/\//i.test(aText) && !pageUrl.includes("/llm-info")) {
               bareUrlLinks++;
             }
-            // Discover additional internal pages if under maxPages
+            // Discover additional internal pages (bounded when sitemap already supplied URLs to avoid infinite facet loops)
             const norm = normalizeKey(resolvedHref);
-            if (!queuedSet.has(norm) && discoveredUrls.length < maxPages && !/\.(pdf|png|jpg|jpeg|webp|svg|zip|xml)(\?|$)/i.test(norm)) {
+            const allowLinkExpand = sitemapUrlCount === 0
+              ? discoveredUrls.length < maxLinkDiscovery
+              : (!crawlAllSitemap && discoveredUrls.length < maxPages);
+            if (!queuedSet.has(norm) && allowLinkExpand && !/\.(pdf|png|jpg|jpeg|webp|svg|zip|xml)(\?|$)/i.test(norm)) {
               queuedSet.add(norm);
               discoveredUrls.push(resolvedHref.split("#")[0]);
             }

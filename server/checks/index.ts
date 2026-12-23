@@ -8,6 +8,7 @@ import { runHreflangPaginationChecks, type HreflangEntry } from "./hreflangPagin
 import { runStructuredDataChecks, type StructuredDataEntry } from "./structuredData.js";
 import { runHtmlValidationSocialChecks } from "./htmlValidationSocial.js";
 import { runCustomExtraction, runCustomSearch, type CustomExtractionResult, type CustomSearchResult } from "./customExtraction.js";
+import { runGeneralizedActionChecklistChecks, type ActionChecklistPageExtras } from "./actionChecklist.js";
 import type { IndexabilityState, PageCheckContext, PageCheckInput, SfIssue } from "./types.js";
 
 export * from "./types.js";
@@ -41,6 +42,8 @@ export interface SinglePageSfResult {
   structuredData: StructuredDataEntry[];
   customExtractions: CustomExtractionResult[];
   customSearchMatches: CustomSearchResult[];
+  ctaLabels: string[];
+  actionChecklistExtras: ActionChecklistPageExtras;
   sfIssues: SfIssue[];
 }
 
@@ -57,6 +60,7 @@ export function runAllSinglePageSfChecks(
   const hreflangPag = runHreflangPaginationChecks(page);
   const structuredData = runStructuredDataChecks(page);
   const htmlSocialIssues = runHtmlValidationSocialChecks(page);
+  const actionChecklist = runGeneralizedActionChecklistChecks(page, ctx);
 
   const customExtractions = ctx.customExtractionRules?.length
     ? runCustomExtraction(page, ctx.customExtractionRules)
@@ -184,6 +188,7 @@ export function runAllSinglePageSfChecks(
     ...hreflangPag.issues,
     ...structuredData.issues,
     ...htmlSocialIssues,
+    ...actionChecklist.issues,
   ];
 
   return {
@@ -210,6 +215,8 @@ export function runAllSinglePageSfChecks(
     structuredData: structuredData.entries,
     customExtractions,
     customSearchMatches,
+    ctaLabels: actionChecklist.extras.ctaLabels,
+    actionChecklistExtras: actionChecklist.extras,
     sfIssues,
   };
 }

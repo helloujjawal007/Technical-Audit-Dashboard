@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Clock, ChevronRight, Trash2, Loader2, Globe, List, FileSearch, FlaskConical } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { scoreColor, type AuditRow } from "@/types";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 
 interface HistoryListProps {
   audits: AuditRow[];
@@ -75,6 +76,10 @@ export function HistoryList({ audits, onSelect, selectedId, onDelete, onDeleteMa
   const [selectMode, setSelectMode] = useState(false);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
+  const [confirmState, setConfirmState] = useState<{
+    message: string;
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
 
   const activeTab = externalActiveTab !== undefined ? externalActiveTab : internalActiveTab;
   const setActiveTab = (tab: string) => {
@@ -92,19 +97,24 @@ export function HistoryList({ audits, onSelect, selectedId, onDelete, onDeleteMa
     });
   };
 
-  const handleBulkDelete = async () => {
+  const handleBulkDelete = () => {
     const ids = Array.from(checkedIds);
     if (ids.length === 0) return;
-    if (!window.confirm(`Permanently delete ${ids.length} selected audit(s)? This cannot be undone.`)) return;
-    setDeleting(true);
-    try {
-      if (onDeleteMany) await onDeleteMany(ids);
-      else for (const id of ids) onDelete(id);
-      setCheckedIds(new Set());
-      setSelectMode(false);
-    } finally {
-      setDeleting(false);
-    }
+    setConfirmState({
+      message: `Permanently delete ${ids.length} selected audit(s)? This cannot be undone.`,
+      onConfirm: async () => {
+        setDeleting(true);
+        try {
+          if (onDeleteMany) await onDeleteMany(ids);
+          else for (const id of ids) onDelete(id);
+          setCheckedIds(new Set());
+          setSelectMode(false);
+        } finally {
+          setDeleting(false);
+          setConfirmState(null);
+        }
+      },
+    });
   };
 
   useEffect(() => {
@@ -302,8 +312,22 @@ export function HistoryList({ audits, onSelect, selectedId, onDelete, onDeleteMa
                     onClick={(event) => {
                       event.stopPropagation();
                       const ids = domainAudits.map((a) => a.id);
-                      if (onDeleteMany) onDeleteMany(ids);
-                      else for (const id of ids) onDelete(id);
+                      setConfirmState({
+                        message:
+                          ids.length > 1
+                            ? `Permanently delete all ${ids.length} pages for ${domain}?`
+                            : `Permanently delete audit for ${domain}?`,
+                        onConfirm: async () => {
+                          setDeleting(true);
+                          try {
+                            if (onDeleteMany) await onDeleteMany(ids);
+                            else for (const id of ids) await onDelete(id);
+                          } finally {
+                            setDeleting(false);
+                            setConfirmState(null);
+                          }
+                        },
+                      });
                     }}
                     className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-slate-400 hover:text-rose-500 hover:bg-rose-50 transition-all"
                     aria-label="Delete audit"
@@ -364,7 +388,21 @@ export function HistoryList({ audits, onSelect, selectedId, onDelete, onDeleteMa
                         </p>
                       </div>
                       <button
-                        onClick={(event) => { event.stopPropagation(); onDelete(audit.id); }}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setConfirmState({
+                            message: `Permanently delete audit for ${shortUrl(audit.url)}?`,
+                            onConfirm: async () => {
+                              setDeleting(true);
+                              try {
+                                await onDelete(audit.id);
+                              } finally {
+                                setDeleting(false);
+                                setConfirmState(null);
+                              }
+                            },
+                          });
+                        }}
                         className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-slate-400 hover:text-rose-500 hover:bg-rose-50 transition-all"
                         aria-label="Delete audit"
                       >
@@ -379,6 +417,16 @@ export function HistoryList({ audits, onSelect, selectedId, onDelete, onDeleteMa
           ))}
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        message={confirmState?.message || ""}
+        busy={deleting}
+        onConfirm={() => confirmState?.onConfirm()}
+        onCancel={() => {
+          if (!deleting) setConfirmState(null);
+        }}
+      />
     </div>
   );
 }

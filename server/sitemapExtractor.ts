@@ -351,21 +351,25 @@ async function discoverSitemapsForDomain(baseUrl: string): Promise<Array<{ conte
         .filter((u) => /^https?:\/\//i.test(u));
 
       if (candidateUrls.length > 0) {
-        const results = await Promise.allSettled(
-          candidateUrls.slice(0, 25).map(async (declaredUrl) => {
-            const declaredRes = await fetchSitemapUrl(declaredUrl);
-            if (declaredRes.content && (isXmlContent(declaredRes.content) || declaredRes.content.includes("http"))) {
-              return { content: declaredRes.content, url: declaredRes.finalUrl || declaredUrl };
-            }
-            return null;
-          })
-        );
-        for (const r of results) {
-          if (r.status === "fulfilled" && r.value) {
-            const key = normalizeSitemapUrlKey(r.value.url);
-            if (!seenUrls.has(key)) {
-              seenUrls.add(key);
-              discovered.push(r.value);
+        const chunkSize = 10;
+        for (let i = 0; i < candidateUrls.length; i += chunkSize) {
+          const chunk = candidateUrls.slice(i, i + chunkSize);
+          const results = await Promise.allSettled(
+            chunk.map(async (declaredUrl) => {
+              const declaredRes = await fetchSitemapUrl(declaredUrl);
+              if (declaredRes.content && (isXmlContent(declaredRes.content) || declaredRes.content.includes("http"))) {
+                return { content: declaredRes.content, url: declaredRes.finalUrl || declaredUrl };
+              }
+              return null;
+            })
+          );
+          for (const r of results) {
+            if (r.status === "fulfilled" && r.value) {
+              const key = normalizeSitemapUrlKey(r.value.url);
+              if (!seenUrls.has(key)) {
+                seenUrls.add(key);
+                discovered.push(r.value);
+              }
             }
           }
         }

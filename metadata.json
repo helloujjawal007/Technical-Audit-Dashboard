@@ -1,0 +1,6 @@
+{
+  "name": "Technical Audit Dashboard",
+  "description": "SEO Audit Pro — Technical & On-Page SEO Intelligence dashboard with crawling, issue reporting, sitemap/redirect/meta extraction, and Supabase integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

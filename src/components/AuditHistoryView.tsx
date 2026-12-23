@@ -18,6 +18,7 @@ import {
   Layers,
 } from "lucide-react";
 import { scoreColor, type AuditRow } from "@/types";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 
 interface AuditHistoryViewProps {
   audits: AuditRow[];
@@ -98,6 +99,10 @@ export function AuditHistoryView({
 }: AuditHistoryViewProps) {
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
+  const [confirmState, setConfirmState] = useState<{
+    message: string;
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
   const [scoreBand, setScoreBand] = useState<ScoreBand>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [sortBy, setSortBy] = useState<SortBy>("newest");
@@ -273,17 +278,22 @@ export function AuditHistoryView({
     });
   };
 
-  const handleBulkDelete = async () => {
+  const handleBulkDelete = () => {
     const ids = Array.from(checkedIds);
     if (ids.length === 0) return;
-    if (!window.confirm(`Permanently delete ${ids.length} selected audit record(s)?`)) return;
-    setDeleting(true);
-    try {
-      await onDeleteMany(ids);
-      setCheckedIds(new Set());
-    } finally {
-      setDeleting(false);
-    }
+    setConfirmState({
+      message: `Permanently delete ${ids.length} selected audit record(s)? This cannot be undone.`,
+      onConfirm: async () => {
+        setDeleting(true);
+        try {
+          await onDeleteMany(ids);
+          setCheckedIds(new Set());
+        } finally {
+          setDeleting(false);
+          setConfirmState(null);
+        }
+      },
+    });
   };
 
   return (
@@ -663,16 +673,22 @@ export function AuditHistoryView({
                           <button
                             type="button"
                             onClick={() => {
-                              if (
-                                window.confirm(
+                              setConfirmState({
+                                message:
                                   row.ids.length > 1
-                                    ? `Delete all ${row.ids.length} pages for ${row.domain}?`
-                                    : `Delete audit for ${row.domain}?`
-                                )
-                              ) {
-                                if (row.ids.length > 1) onDeleteMany(row.ids);
-                                else onDelete(row.primary.id);
-                              }
+                                    ? `Permanently delete all ${row.ids.length} pages for ${row.domain}?`
+                                    : `Permanently delete audit for ${row.domain}?`,
+                                onConfirm: async () => {
+                                  setDeleting(true);
+                                  try {
+                                    if (row.ids.length > 1) await onDeleteMany(row.ids);
+                                    else await onDelete(row.primary.id);
+                                  } finally {
+                                    setDeleting(false);
+                                    setConfirmState(null);
+                                  }
+                                },
+                              });
                             }}
                             className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                             title="Delete"
@@ -706,6 +722,16 @@ export function AuditHistoryView({
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        message={confirmState?.message || ""}
+        busy={deleting}
+        onConfirm={() => confirmState?.onConfirm()}
+        onCancel={() => {
+          if (!deleting) setConfirmState(null);
+        }}
+      />
     </div>
   );
 }

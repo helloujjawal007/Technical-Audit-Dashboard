@@ -2,7 +2,14 @@ import { createContext, useContext, useEffect, useState, useCallback, type React
 import type { Session, User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import { invokeEdgeFunction } from "@/lib/api";
-import { isSystemAdminUser } from "@/lib/admin";
+import {
+  isSystemAdminUser,
+  getAccountRole,
+  clampLoginRole,
+  getStoredLoginRole,
+  LOGIN_ROLE_STORAGE_KEY,
+  type AppRole,
+} from "@/lib/admin";
 
 export interface Subscription {
   tier: string;
@@ -18,6 +25,9 @@ export interface AuthContextValue {
   user: User | null;
   loading: boolean;
   subscription: Subscription | null;
+  accountRole: AppRole;
+  effectiveRole: AppRole;
+  setLoginRole: (role: AppRole | null) => void;
   guest: GuestInfo | null;
   isRecovery: boolean;
   authUrlError: string | null;
@@ -112,6 +122,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [subscription, setSubscription] = useState<Subscription | null>(null);
+  const [selectedLoginRole, setSelectedLoginRole] = useState<AppRole | null>(() => getStoredLoginRole());
   const [guest, setGuest] = useState<GuestInfo | null>(null);
   const [authUrlError, setAuthUrlError] = useState<string | null>(() => extractUrlAuthError());
   const [emailVerifiedWelcome, setEmailVerifiedWelcome] = useState<boolean>(() => checkIsEmailVerifiedRedirect());
@@ -278,6 +289,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [user, refreshSubscription]);
 
+  const setLoginRole = useCallback((role: AppRole | null) => {
+    setSelectedLoginRole(role);
+    try {
+      if (role) {
+        sessionStorage.setItem(LOGIN_ROLE_STORAGE_KEY, role);
+      } else {
+        sessionStorage.removeItem(LOGIN_ROLE_STORAGE_KEY);
+      }
+    } catch { /* ignore */ }
+  }, []);
+
   const signOut = useCallback(async () => {
     try {
       await supabase.auth.signOut();
@@ -287,11 +309,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSession(null);
       setUser(null);
       setSubscription(null);
+      setSelectedLoginRole(null);
       setGuest(null);
       setIsRecovery(false);
       try {
         localStorage.removeItem(GUEST_KEY);
         sessionStorage.removeItem(RECOVERY_STORAGE_KEY);
+        sessionStorage.removeItem(LOGIN_ROLE_STORAGE_KEY);
       } catch { /* ignore */ }
     }
   }, []);
@@ -320,6 +344,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch { /* ignore */ }
   }, []);
 
+  const accountRole = getAccountRole(user, subscription?.tier);
+  const effectiveRole = clampLoginRole(accountRole, selectedLoginRole);
+
   return (
     <AuthContext.Provider
       value={{
@@ -327,6 +354,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         loading,
         subscription,
+        accountRole,
+        effectiveRole,
+        setLoginRole,
         guest,
         isRecovery,
         authUrlError,

@@ -1,5 +1,5 @@
-import { useState, useMemo } from "react";
-import { Download, ChevronDown, ChevronRight, Loader2, CheckCircle2, XCircle, AlertCircle, FileSpreadsheet, FileText, ExternalLink, Search, Pause, ListFilter, AlertTriangle, Link2, Zap, ChevronLeft, Wrench, Copy } from "lucide-react";
+import { useState, useMemo, useEffect } from "react";
+import { Download, ChevronDown, ChevronRight, Loader2, CheckCircle2, XCircle, AlertCircle, FileSpreadsheet, FileText, ExternalLink, Search, Pause, ListFilter, AlertTriangle, Link2, Zap, ChevronLeft, Wrench, Copy, ClipboardList, FolderArchive } from "lucide-react";
 import type { CrawlPageResult, AuditResult, CheckResult } from "@/types";
 import { scoreColor, CATEGORY_META, STATUS_META } from "@/types";
 import { generateCrawlCsv, downloadCsv, downloadExcel, generateIssueCsv, generateDuplicateMissingCsv, generateRedirectedInternalLinksCsv, getRedirectedInternalLinks, generateSingleIssueUrlsCsv, downloadMultiTabWorkbook, buildIssueCsvFilename, type WorkbookSheet } from "@/lib/csv";
@@ -10,6 +10,16 @@ import { ScoreGauge } from "@/components/ScoreGauge";
 import { SemrushFixModal } from "@/components/semrush/SemrushFixModal";
 import { getIssueGuidance, type SemrushBottleneck } from "@/components/semrush/semrushTypes";
 import { ScreamingFrogExplorer } from "@/components/crawl/ScreamingFrogExplorer";
+import { ActionChecklistPanel } from "@/components/ActionChecklistPanel";
+import { AhrefsSiteAuditView } from "@/components/ahrefs/AhrefsSiteAuditView";
+import {
+  SuiteSwitcher,
+  getStoredAuditSuite,
+  setStoredAuditSuite,
+  type AuditSuite,
+} from "@/components/SuiteSwitcher";
+import { normalizeH1Check } from "@/lib/issueCatalog";
+import { exportSemrushZip } from "@/lib/suiteExports";
 
 interface CrawlResultsViewProps {
   pages: CrawlPageResult[];
@@ -19,17 +29,21 @@ interface CrawlResultsViewProps {
   isCrawling: boolean;
   paused?: boolean;
   totalDiscoveredUrls?: number;
+  selectedSuites?: AuditSuite[];
   onOpenStealthQueue?: () => void;
 }
 
-type ViewMode = "urls" | "screaming-frog" | "issues" | "duplicates-missing" | "client-report";
+type ViewMode = "urls" | "screaming-frog" | "issues" | "action-checklist" | "duplicates-missing" | "client-report";
 
 type IssueGuidance = { explanation: string; fix: string };
 
 const ISSUE_GUIDANCE: Record<string, IssueGuidance> = {
   title: { explanation: "The page title is missing, too short, too long, or not descriptive enough for search results.", fix: "Write one clear title for the page, keep it close to 50–60 characters, and place the main topic near the beginning." },
   "meta-description": { explanation: "Search engines may not have a useful summary to show below this page in results.", fix: "Add one specific summary of the page in about 120–160 characters with a clear reason to visit." },
-  h1: { explanation: "The page does not have a clear main heading, or it has more than one competing main heading.", fix: "Use one visible H1 that describes the page topic, then use H2 and H3 headings for sections." },
+  h1: { explanation: "This page is missing a primary H1 heading. Search engines and screen readers rely on a clear main heading to understand the page topic.", fix: "Add exactly one visible H1 heading describing the primary topic of the page." },
+  "h1-missing": { explanation: "This page is missing a primary H1 heading. Search engines and screen readers rely on a clear main heading to understand the page topic.", fix: "Add exactly one visible H1 heading describing the primary topic of the page." },
+  "h1-empty": { explanation: "An H1 tag is present in the HTML, but it contains no readable text or accessible label.", fix: "Add descriptive text inside the H1 tag, or remove the empty tag and wrap the main page headline in H1." },
+  "h1-multiple": { explanation: "This page has more than one H1 heading. Multiple H1s are a warning rather than a missing-heading error and can weaken heading hierarchy.", fix: "Keep one primary H1 for the main topic and demote secondary H1 tags to H2 or H3." },
   headings: { explanation: "The heading structure is difficult to follow or skips important heading levels.", fix: "Organize headings in order: one H1, then H2 sections, with H3 subsections only where needed." },
   canonical: { explanation: "Search engines may not know which version of this page should be treated as the primary version.", fix: "Add one canonical link that points to the preferred, absolute URL for this page." },
   "img-alt": { explanation: "Some images do not explain their purpose to visitors using screen readers, and search engines receive less context.", fix: "Add short, useful alt text to meaningful images. Use empty alt text only for decorative images." },
@@ -56,14 +70,47 @@ export function CrawlResultsView({
   isCrawling,
   paused,
   totalDiscoveredUrls,
+  selectedSuites,
   onOpenStealthQueue,
 }: CrawlResultsViewProps) {
+  const [activeSuite, setActiveSuite] = useState<AuditSuite>(() => {
+    const stored = getStoredAuditSuite();
+    if (selectedSuites && selectedSuites.length > 0 && !selectedSuites.includes(stored)) {
+      return selectedSuites[0];
+    }
+    return stored;
+  });
   const [expandedUrl, setExpandedUrl] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "completed" | "failed" | "warnings">("all");
   const [viewMode, setViewMode] = useState<ViewMode>("urls");
-  const [expandedIssue, setExpandedIssue] = useState<string | null>(null);
+  const [expandedIssueIds, setExpandedIssueIds] = useState<Set<string>>(() => new Set());
+  const [expandAllIssues, setExpandAllIssues] = useState(false);
   const [expandedIssueInlinks, setExpandedIssueInlinks] = useState<string | null>(null);
   const [fixBottleneck, setFixBottleneck] = useState<SemrushBottleneck | null>(null);
+
+  useEffect(() => {
+    if (selectedSuites && selectedSuites.length > 0 && !selectedSuites.includes(activeSuite)) {
+      setActiveSuite(selectedSuites[0]);
+    }
+  }, [selectedSuites, activeSuite]);
+
+  const toggleIssueExpanded = (id: string) => {
+    setExpandAllIssues(false);
+    setExpandedIssueIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleSuiteChange = (next: AuditSuite) => {
+    setActiveSuite(next);
+    setStoredAuditSuite(next);
+    if (next === "semrush" && viewMode === "screaming-frog") {
+      setViewMode("urls");
+    }
+  };
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [dupMissFilter, setDupMissFilter] = useState<"all" | "duplicates" | "missing">("all");
@@ -261,6 +308,10 @@ export function CrawlResultsView({
       if (check.id === "redirect-followed" || check.id === "redirected-internal-links") {
         if (d.includes("301")) return { key: "redirect-301", normalizedCheck: { ...check, label: "301 Permanent Redirect" } };
         return { key: "redirect-3xx-temporary", normalizedCheck: { ...check, label: "3xx Redirect" } };
+      }
+      if (check.id === "h1" || check.id === "h1-missing" || check.id === "h1-empty" || check.id === "h1-multiple") {
+        const normalized = normalizeH1Check(check);
+        return { key: normalized.id, normalizedCheck: normalized };
       }
       return { key: check.id, normalizedCheck: check };
     };
@@ -545,6 +596,16 @@ export function CrawlResultsView({
             <FileSpreadsheet className="w-4 h-4" />
             Excel
           </button>
+          <button
+            type="button"
+            onClick={() => exportSemrushZip(pages, baseUrl)}
+            disabled={completed.length === 0}
+            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-orange-600 text-white text-sm font-medium hover:bg-orange-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm cursor-pointer"
+            title="Export all Semrush reports and per-issue affected URL CSVs in one ZIP archive"
+          >
+            <FolderArchive className="w-4 h-4" />
+            Semrush ZIP
+          </button>
         </div>
       </div>
 
@@ -567,50 +628,70 @@ export function CrawlResultsView({
         </div>
       )}
 
+      {/* Industry Suite Switcher: Screaming Frog | Ahrefs | Semrush */}
+      {pages.length > 0 && (
+        <SuiteSwitcher
+          activeSuite={activeSuite}
+          onChange={handleSuiteChange}
+          selectedSuites={selectedSuites}
+          urlCount={pages.length}
+          issueCount={issues.length}
+        />
+      )}
+
+      {/* SCREAMING FROG SUITE */}
+      {activeSuite === "screaming-frog" && pages.length > 0 && (
+        <ScreamingFrogExplorer pages={pages} baseUrl={baseUrl} />
+      )}
+
+      {/* AHREFS SUITE */}
+      {activeSuite === "ahrefs" && pages.length > 0 && (
+        <AhrefsSiteAuditView pages={pages} baseUrl={baseUrl} />
+      )}
+
+      {/* SEMRUSH SUITE */}
+      {activeSuite === "semrush" && (
+        <div className="space-y-5">
       {/* SEMrush Domain Crawl Health Banner */}
       {completed.length > 0 && (
-        <div className="p-5 sm:p-6 rounded-3xl bg-gradient-to-br from-slate-950 via-[#111322] to-[#1c1836] text-white border border-slate-800/80 shadow-lg flex flex-col md:flex-row items-center justify-between gap-6">
+        <div className="p-5 sm:p-6 rounded-xl bg-slate-900 text-white border border-slate-800 flex flex-col md:flex-row items-center justify-between gap-6">
           <div className="flex items-center gap-5">
-            <ScoreGauge score={avgScore} size={110} />
+            <ScoreGauge score={avgScore} size={100} />
             <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-orange-500 text-white">
-                  SEMrush Domain Health
-                </span>
-                <span className="text-[10px] font-bold text-slate-300">
-                  {completed.length} / {pages.length} Pages Audited
+              <div className="flex items-center gap-2 text-xs text-slate-300">
+                <span className="font-bold text-orange-400">Semrush Site Audit</span>
+                <span aria-hidden="true" className="text-slate-600">·</span>
+                <span className="font-mono tabular-nums">
+                  {completed.length} / {pages.length} pages crawled
                 </span>
               </div>
-              <div className="flex items-baseline gap-1.5">
-                <span className="text-3xl font-black text-white">{avgScore}</span>
-                <span className="text-slate-400 text-xs font-bold">/100 Average Health Score</span>
+              <div className="flex items-baseline gap-2">
+                <span className="text-3xl font-bold text-white font-mono tabular-nums">{avgScore}%</span>
+                <span className="text-slate-400 text-xs font-medium">Site Health</span>
               </div>
-              <p className="text-[11px] text-slate-400">
-                Audited across {issues.length} distinct technical issue categories
+              <p className="text-xs text-slate-400">
+                {issues.length} distinct issue categories identified across crawled URLs
               </p>
             </div>
           </div>
 
-          {/* Benchmark */}
-          <div className="w-full md:w-64 p-3.5 rounded-2xl bg-white/5 border border-white/10 text-xs space-y-2">
-            <div className="flex justify-between text-slate-300 font-bold">
-              <span>Competitive Benchmark</span>
-            </div>
+          <div className="w-full md:w-64 p-4 rounded-lg bg-slate-800/70 border border-slate-700/80 text-xs space-y-2.5">
+            <div className="text-slate-200 font-semibold">Industry Benchmark</div>
             <div>
               <div className="flex justify-between text-[11px] text-slate-400 mb-1">
                 <span>Top 10% Sites</span>
-                <span className="text-emerald-400 font-bold">92%</span>
+                <span className="text-emerald-400 font-mono tabular-nums font-semibold">92%</span>
               </div>
-              <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+              <div className="w-full h-1.5 bg-slate-700 rounded-full overflow-hidden">
                 <div className="bg-emerald-500 h-full rounded-full" style={{ width: "92%" }} />
               </div>
             </div>
             <div>
               <div className="flex justify-between text-[11px] text-slate-400 mb-1">
                 <span>This Domain</span>
-                <span className="text-orange-400 font-bold">{avgScore}%</span>
+                <span className="text-orange-400 font-mono tabular-nums font-semibold">{avgScore}%</span>
               </div>
-              <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+              <div className="w-full h-1.5 bg-slate-700 rounded-full overflow-hidden">
                 <div className="bg-orange-500 h-full rounded-full" style={{ width: `${avgScore}%` }} />
               </div>
             </div>
@@ -620,65 +701,78 @@ export function CrawlResultsView({
 
       {/* Stats row */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <StatBox label="Completed" value={completed.length} icon={<CheckCircle2 className="w-4 h-4 text-emerald-500" />} />
-        <StatBox label="Failed" value={failed.length} icon={<XCircle className="w-4 h-4 text-rose-500" />} />
-        <StatBox label="Needs Work" value={warnings.length} icon={<AlertCircle className="w-4 h-4 text-amber-500" />} />
-        <StatBox label="Issues Found" value={issues.length} icon={<AlertTriangle className="w-4 h-4 text-orange-500" />} />
+        <StatBox label="Completed" value={completed.length} icon={<CheckCircle2 className="w-4 h-4 text-emerald-600" />} />
+        <StatBox label="Failed" value={failed.length} icon={<XCircle className="w-4 h-4 text-red-600" />} />
+        <StatBox label="Needs Work" value={warnings.length} icon={<AlertCircle className="w-4 h-4 text-amber-600" />} />
+        <StatBox label="Issues Found" value={issues.length} icon={<AlertTriangle className="w-4 h-4 text-orange-600" />} />
       </div>
 
-      {/* View mode toggle: URLs vs Issues vs Duplicates & Missing */}
-      <div className="flex items-center gap-2">
-        <div className="flex gap-1 p-1 bg-slate-100 rounded-lg">
+      {/* Semrush Sub-Tabs */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        <div className="flex flex-wrap gap-1.5">
           <button
             onClick={() => setViewMode("urls")}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
-              viewMode === "urls" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              viewMode === "urls"
+                ? "bg-orange-600 text-white border-orange-600"
+                : "bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:border-slate-300"
             }`}
           >
             <Link2 className="w-3.5 h-3.5" />
-            By URL ({pages.length})
+            Crawled Pages ({pages.length})
           </button>
           <button
             onClick={() => setViewMode("issues")}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
-              viewMode === "issues" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              viewMode === "issues"
+                ? "bg-orange-600 text-white border-orange-600"
+                : "bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:border-slate-300"
             }`}
           >
             <ListFilter className="w-3.5 h-3.5" />
-            By Issue ({issues.length})
+            Issues ({issues.length})
           </button>
           <button
             onClick={() => setViewMode("duplicates-missing")}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
-              viewMode === "duplicates-missing" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              viewMode === "duplicates-missing"
+                ? "bg-orange-600 text-white border-orange-600"
+                : "bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:border-slate-300"
             }`}
           >
             <Copy className="w-3.5 h-3.5" />
             Duplicates & Missing ({duplicatesAnalysis.totalDuplicatePages + missingsAnalysis.totalMissingPages})
           </button>
           <button
-            onClick={() => setViewMode("screaming-frog")}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
-              viewMode === "screaming-frog" ? "bg-white text-emerald-700 shadow-sm" : "text-slate-500 hover:text-slate-700"
-            }`}
-          >
-            <Search className="w-3.5 h-3.5" />
-            Spider Explorer
-          </button>
-          <button
             onClick={() => setViewMode("client-report")}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
-              viewMode === "client-report" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500 hover:text-slate-700"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              viewMode === "client-report"
+                ? "bg-orange-600 text-white border-orange-600"
+                : "bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:border-slate-300"
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
-            Client Report (Quick Wins)
+            Client Report
+          </button>
+          <button
+            onClick={() => setViewMode("action-checklist")}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              viewMode === "action-checklist"
+                ? "bg-orange-600 text-white border-orange-600"
+                : "bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:border-slate-300"
+            }`}
+          >
+            <ClipboardList className="w-3.5 h-3.5" />
+            Action Checklist
           </button>
         </div>
       </div>
 
-      {viewMode === "screaming-frog" && (
-        <ScreamingFrogExplorer pages={pages} baseUrl={baseUrl} />
+      {viewMode === "action-checklist" && (
+        <ActionChecklistPanel
+          pages={pages.map((p) => ({ url: p.url, result: p.result, error: p.error }))}
+          baseUrl={baseUrl}
+        />
       )}
 
       {/* Client-Ready Report (7 Sections + Quick Wins Prioritized) */}
@@ -858,20 +952,50 @@ export function CrawlResultsView({
       {/* Issues view (Screaming Frog style) */}
       {viewMode === "issues" && (
         <div className="space-y-2">
+          {issues.length > 0 && (
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200">
+              <span className="text-xs font-semibold text-slate-600">
+                {issues.length} issue{issues.length !== 1 ? "s" : ""} · Affected URLs shown directly under each issue
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (expandAllIssues) {
+                    setExpandAllIssues(false);
+                    setExpandedIssueIds(new Set());
+                  } else {
+                    setExpandAllIssues(true);
+                    setExpandedIssueIds(new Set(issues.map((i) => i.key)));
+                  }
+                }}
+                className="text-xs font-bold text-orange-700 hover:text-orange-800 cursor-pointer"
+              >
+                {expandAllIssues ? "Collapse all URLs" : "Expand all URLs"}
+              </button>
+            </div>
+          )}
           {issues.length === 0 && (
             <div className="text-center py-12 text-slate-400 text-sm">
               {isCrawling ? "Waiting for results..." : "No issues found across audited pages."}
             </div>
           )}
           {issues.map(({ key: issueKey, check, urls: issueUrls }) => {
-            const isExpanded = expandedIssue === issueKey;
+            const isExpanded = expandAllIssues || expandedIssueIds.has(issueKey);
             const statusMeta = STATUS_META[check.status];
             const catMeta = CATEGORY_META[check.category as keyof typeof CATEGORY_META] || { label: check.category, color: "text-slate-700", bg: "bg-slate-50", icon: "Info" };
             return (
               <div key={issueKey} className="rounded-xl border border-slate-200 overflow-hidden">
-                <button
-                  onClick={() => setExpandedIssue(isExpanded ? null : issueKey)}
-                  className="w-full flex items-center gap-3 p-3 hover:bg-slate-50 transition-colors text-left"
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => toggleIssueExpanded(issueKey)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      toggleIssueExpanded(issueKey);
+                    }
+                  }}
+                  className="w-full flex items-center gap-3 p-3 hover:bg-slate-50 transition-colors text-left cursor-pointer"
                 >
                   {isExpanded ? (
                     <ChevronDown className="w-4 h-4 text-slate-400 flex-shrink-0" />
@@ -931,7 +1055,33 @@ export function CrawlResultsView({
                       <span>Why & Fix</span>
                     </button>
                   </div>
-                </button>
+                </div>
+
+                {!isExpanded && issueUrls.length > 0 && (
+                  <div className="px-10 pb-2.5 pt-1 border-t border-slate-100 bg-slate-50/40 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                    <span className="font-semibold text-slate-500">Affected URLs:</span>
+                    {issueUrls.slice(0, 3).map((u) => (
+                      <a
+                        key={u}
+                        href={u}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono text-orange-700 hover:underline truncate max-w-[260px]"
+                      >
+                        {u}
+                      </a>
+                    ))}
+                    {issueUrls.length > 3 && (
+                      <button
+                        type="button"
+                        onClick={() => toggleIssueExpanded(issueKey)}
+                        className="font-semibold text-slate-600 hover:text-orange-700 cursor-pointer"
+                      >
+                        +{issueUrls.length - 3} more
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {isExpanded && (
                   <div className="border-t border-slate-100 bg-slate-50">
@@ -1604,8 +1754,8 @@ export function CrawlResultsView({
                           onClick={(e) => {
                             e.stopPropagation();
                             const dummyCheck: CheckResult = {
-                              id: "h1",
-                              label: "Single H1 Heading",
+                              id: "h1-missing",
+                              label: "Missing H1 Heading",
                               category: "on-page",
                               status: "fail",
                               detail: "No H1 tag found.",
@@ -2041,6 +2191,8 @@ export function CrawlResultsView({
           </div>
         </div>
       )}
+        </div>
+      )}
 
       {/* SEMrush Prescriptive Fix Modal */}
       <SemrushFixModal
@@ -2053,11 +2205,11 @@ export function CrawlResultsView({
 
 function StatBox({ label, value, icon }: { label: string; value: number; icon: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-2 p-3 rounded-xl border border-slate-200 bg-white">
+    <div className="flex items-center gap-3 p-4 rounded-xl border border-slate-200 bg-white">
       {icon}
       <div>
-        <p className="text-lg font-bold text-slate-700">{value}</p>
-        <p className="text-xs text-slate-400">{label}</p>
+        <p className="text-xl font-bold text-slate-900 font-mono tabular-nums leading-none">{value}</p>
+        <p className="text-xs text-slate-500 mt-1">{label}</p>
       </div>
     </div>
   );

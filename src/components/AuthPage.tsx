@@ -26,11 +26,25 @@ import {
 } from "lucide-react";
 import { supabase, getAuthRedirectUrl } from "@/lib/supabase";
 import { invokeEdgeFunction } from "@/lib/api";
+import { getAccountRole, ROLE_LABELS, type AppRole } from "@/lib/admin";
+import { USER_DAILY_LIMIT, ADMIN_DAILY_LIMIT, SUPER_ADMIN_DAILY_LIMIT } from "@/lib/credits";
 
 type AuthStep = "choose" | "signup" | "signin" | "forgot" | "forgot_sent" | "reset";
 
+const LOGIN_ROLE_OPTIONS: {
+  key: AppRole;
+  label: string;
+  limit: number;
+  icon: typeof UserIcon;
+}[] = [
+  { key: "user", label: ROLE_LABELS.user, limit: USER_DAILY_LIMIT, icon: UserIcon },
+  { key: "admin", label: ROLE_LABELS.admin, limit: ADMIN_DAILY_LIMIT, icon: Shield },
+  { key: "super_admin", label: ROLE_LABELS.super_admin, limit: SUPER_ADMIN_DAILY_LIMIT, icon: ShieldCheck },
+];
+
 interface AuthPageProps {
   onGuestLogin: () => void;
+  onSelectLoginRole?: (role: AppRole | null) => void;
   isRecoveryMode?: boolean;
   onRecoveryComplete?: () => void;
   onPasswordResetSuccess?: () => void;
@@ -43,6 +57,7 @@ interface FieldErrors {
   email?: string;
   password?: string;
   confirmPassword?: string;
+  adminCode?: string;
   terms?: string;
   token?: string;
 }
@@ -140,6 +155,7 @@ function sanitizeFullName(name: string): string {
 
 export function AuthPage({
   onGuestLogin,
+  onSelectLoginRole,
   isRecoveryMode = false,
   onRecoveryComplete,
   onPasswordResetSuccess,
@@ -147,6 +163,9 @@ export function AuthPage({
   onClearInitialError,
 }: AuthPageProps) {
   const [step, setStep] = useState<AuthStep>(isRecoveryMode ? "reset" : "choose");
+  const [selectedRole, setSelectedRole] = useState<AppRole>("user");
+  const [signupTier, setSignupTier] = useState<"user" | "admin">("user");
+  const [adminInviteCode, setAdminInviteCode] = useState("");
 
   // Input states
   const [email, setEmail] = useState("");
@@ -272,6 +291,7 @@ export function AuthPage({
   const resetFields = () => {
     setPassword("");
     setConfirmPassword("");
+    setAdminInviteCode("");
     setToken("");
     setNewPassword("");
     setResetConfirmPassword("");
@@ -342,6 +362,10 @@ export function AuthPage({
       errors.confirmPassword = "Passwords do not match.";
     }
 
+    if (signupTier === "admin" && !adminInviteCode.trim()) {
+      errors.adminCode = "Admin invite code is required to register for the Admin tier.";
+    }
+
     if (!agreeTerms) {
       errors.terms = "You must agree to the Terms of Service & Privacy Policy.";
     }
@@ -360,6 +384,27 @@ export function AuthPage({
     setLoading(true);
 
     try {
+      // Verify Admin invite code on the server before creating an Admin-tier account
+      if (signupTier === "admin") {
+        let verifyRes: Response;
+        try {
+          verifyRes = await fetch("/api/auth/verify-admin-code", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ code: adminInviteCode.trim() }),
+          });
+        } catch {
+          setError("Could not reach the server to verify the Admin invite code. Please try again.");
+          return;
+        }
+        const verifyData = (await verifyRes.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (!verifyRes.ok || !verifyData.ok) {
+          setFieldErrors({ adminCode: verifyData.error || "Invalid Admin invite code." });
+          setError(verifyData.error || "Admin invite code could not be verified.");
+          return;
+        }
+      }
+
       const { data, error: signUpError } = await supabase.auth.signUp({
         email: cleanEmail,
         password: password,
@@ -391,16 +436,34 @@ export function AuthPage({
         return;
       }
 
-      if (data?.session) {
-        setInfo("Account created successfully! Welcome to SEO Audit Pro.");
+      if (data?.session && data.user) {
+        const targetDbTier = signupTier === "admin" ? "admin" : "user";
+        try {
+          const { error: upsertErr } = await supabase.from("user_subscriptions").upsert({
+            user_id: data.user.id,
+            tier: targetDbTier,
+          });
+          if (upsertErr && targetDbTier === "user") {
+            await supabase.from("user_subscriptions").upsert({
+              user_id: data.user.id,
+              tier: "free",
+            });
+          }
+        } catch { /* ignore */ }
+        onSelectLoginRole?.(signupTier);
+        setInfo(`Account created on the ${ROLE_LABELS[signupTier]} tier! Welcome to SEO Audit Pro.`);
       } else {
         setInfo(
-          `Account created! A confirmation email has been sent to ${cleanEmail}. Please check your inbox (and spam folder) and click the link to activate your account.`
+          signupTier === "admin"
+            ? `Account created! A confirmation email has been sent to ${cleanEmail}. Once confirmed, sign in under the Admin tier (note: if your Supabase project requires email confirmation before saving tier, ask a Super Admin to confirm your Admin tier).`
+            : `Account created on the User tier! A confirmation email has been sent to ${cleanEmail}. Please check your inbox (and spam folder) and click the link to activate your account.`
         );
         setUnconfirmedEmail(cleanEmail);
+        setSelectedRole(signupTier);
         setStep("signin");
         setPassword("");
         setConfirmPassword("");
+        setAdminInviteCode("");
       }
     } catch (err) {
       console.error("Sign up error:", err);
@@ -450,7 +513,7 @@ export function AuthPage({
         localStorage.setItem("seo_pro_remember_me", rememberMe ? "true" : "false");
       } catch { /* ignore */ }
 
-      const { error: signInError } = await supabase.auth.signInWithPassword({
+      const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
         email: cleanEmail,
         password: password,
       });
@@ -470,7 +533,30 @@ export function AuthPage({
         return;
       }
 
-      setInfo("Login successful! Redirecting to dashboard...");
+      if (signInData?.user) {
+        const { data: subRow } = await supabase
+          .from("user_subscriptions")
+          .select("tier")
+          .eq("user_id", signInData.user.id)
+          .maybeSingle();
+
+        const actualRole = getAccountRole(signInData.user, subRow?.tier);
+
+        if (selectedRole === "super_admin" && actualRole !== "super_admin") {
+          await supabase.auth.signOut();
+          setError("This account does not have Super Admin access. Please select User or Admin instead.");
+          return;
+        }
+        if (selectedRole === "admin" && actualRole === "user") {
+          await supabase.auth.signOut();
+          setError("This account does not have Admin access. Please select User to continue.");
+          return;
+        }
+
+        onSelectLoginRole?.(selectedRole);
+      }
+
+      setInfo(`Login successful as ${ROLE_LABELS[selectedRole]}! Redirecting to dashboard...`);
     } catch (err) {
       console.error("Sign in error:", err);
       setError("Something went wrong. Please check your internet connection and try again.");
@@ -805,6 +891,30 @@ export function AuthPage({
               )}
 
               <div className="space-y-3 pt-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 text-center">
+                  Account Tiers — Sign In
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  {LOGIN_ROLE_OPTIONS.map((opt) => {
+                    const RoleIcon = opt.icon;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => {
+                          setSelectedRole(opt.key);
+                          handleStart("signin");
+                        }}
+                        className="flex flex-col items-center gap-1 p-3 rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-teal-50 hover:border-teal-300 transition cursor-pointer group"
+                      >
+                        <RoleIcon className="w-4 h-4 text-slate-500 group-hover:text-teal-600" />
+                        <span className="text-xs font-extrabold text-slate-800">{opt.label}</span>
+                        <span className="text-[10px] font-semibold text-slate-400">{opt.limit}/day</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <button
                   type="button"
                   onClick={() => handleStart("signin")}
@@ -838,7 +948,7 @@ export function AuthPage({
                 className="w-full rounded-2xl border-2 border-dashed border-teal-300 bg-teal-50/60 py-3.5 font-bold text-teal-800 hover:bg-teal-100/70 transition flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Ghost className="w-4 h-4 text-teal-600" />
-                Continue as Guest (5 Daily Audits)
+                Continue as Guest (5 Daily Credits)
               </button>
             </div>
           )}
@@ -857,7 +967,53 @@ export function AuthPage({
 
               <div>
                 <h2 className="text-xl font-black text-slate-800">Sign In</h2>
-                <p className="text-xs text-slate-500 mt-0.5">Enter your credentials to access your dashboard.</p>
+                <p className="text-xs text-slate-500 mt-0.5">Select your role and enter your credentials.</p>
+              </div>
+
+              {/* Role Selector */}
+              <div>
+                <span className="text-xs font-bold text-slate-600 uppercase tracking-wider block mb-1.5">
+                  Account Tier
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  {LOGIN_ROLE_OPTIONS.map((opt) => {
+                    const RoleIcon = opt.icon;
+                    const active = selectedRole === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => {
+                          setSelectedRole(opt.key);
+                          if (error) setError(null);
+                        }}
+                        className={`flex flex-col items-center gap-0.5 py-2.5 px-2 rounded-xl border text-center transition cursor-pointer ${
+                          active
+                            ? opt.key === "super_admin"
+                              ? "bg-amber-50 border-amber-400 text-amber-900 shadow-xs"
+                              : opt.key === "admin"
+                              ? "bg-indigo-50 border-indigo-400 text-indigo-900 shadow-xs"
+                              : "bg-teal-50 border-teal-500 text-teal-900 shadow-xs"
+                            : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
+                        }`}
+                      >
+                        <RoleIcon
+                          className={`w-3.5 h-3.5 ${
+                            active
+                              ? opt.key === "super_admin"
+                                ? "text-amber-600"
+                                : opt.key === "admin"
+                                ? "text-indigo-600"
+                                : "text-teal-600"
+                              : "text-slate-400"
+                          }`}
+                        />
+                        <span className="text-[11px] font-extrabold">{opt.label}</span>
+                        <span className="text-[10px] font-medium opacity-75">{opt.limit} credits/day</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Field: Email or Username */}
@@ -1112,8 +1268,89 @@ export function AuthPage({
 
               <div>
                 <h2 className="text-xl font-black text-slate-800">Create Account</h2>
-                <p className="text-xs text-slate-500 mt-0.5">Start running high-speed technical SEO audits.</p>
+                <p className="text-xs text-slate-500 mt-0.5">Choose your tier and start running technical SEO audits.</p>
               </div>
+
+              {/* Account Tier Selector (User / Admin) */}
+              <div>
+                <span className="text-xs font-bold text-slate-600 uppercase tracking-wider block mb-1.5">
+                  Register As (Tier)
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignupTier("user");
+                      if (fieldErrors.adminCode) setFieldErrors((prev) => ({ ...prev, adminCode: undefined }));
+                      if (error) setError(null);
+                    }}
+                    className={`flex flex-col items-center gap-0.5 py-2.5 px-3 rounded-xl border text-center transition cursor-pointer ${
+                      signupTier === "user"
+                        ? "bg-teal-50 border-teal-500 text-teal-900 shadow-xs"
+                        : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    <UserIcon className={`w-4 h-4 ${signupTier === "user" ? "text-teal-600" : "text-slate-400"}`} />
+                    <span className="text-xs font-extrabold">User Tier</span>
+                    <span className="text-[10px] font-medium opacity-75">{USER_DAILY_LIMIT} credits/day</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignupTier("admin");
+                      if (error) setError(null);
+                    }}
+                    className={`flex flex-col items-center gap-0.5 py-2.5 px-3 rounded-xl border text-center transition cursor-pointer ${
+                      signupTier === "admin"
+                        ? "bg-indigo-50 border-indigo-400 text-indigo-900 shadow-xs"
+                        : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    <Shield className={`w-4 h-4 ${signupTier === "admin" ? "text-indigo-600" : "text-slate-400"}`} />
+                    <span className="text-xs font-extrabold">Admin Tier</span>
+                    <span className="text-[10px] font-medium opacity-75">{ADMIN_DAILY_LIMIT} credits/day</span>
+                  </button>
+                </div>
+                <p className="text-[10.5px] text-slate-400 mt-1.5 leading-snug">
+                  Tiers: User ({USER_DAILY_LIMIT}/day), Admin ({ADMIN_DAILY_LIMIT}/day with invite code), and Super Admin ({SUPER_ADMIN_DAILY_LIMIT}/day, assigned by system).
+                </p>
+              </div>
+
+              {/* Admin Invite Code (shown only when registering for Admin Tier) */}
+              {signupTier === "admin" && (
+                <div>
+                  <label htmlFor="signup-admin-code" className="text-xs font-bold text-slate-600 uppercase tracking-wider block mb-1">
+                    Admin Invite Code <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-indigo-400 pointer-events-none" />
+                    <input
+                      id="signup-admin-code"
+                      name="adminCode"
+                      type="password"
+                      value={adminInviteCode}
+                      onChange={(e) => {
+                        setAdminInviteCode(e.target.value);
+                        if (fieldErrors.adminCode) setFieldErrors((prev) => ({ ...prev, adminCode: undefined }));
+                      }}
+                      placeholder="Enter server-configured invite code"
+                      autoComplete="off"
+                      className={`w-full pl-11 pr-4 py-3 rounded-xl border text-sm font-medium transition focus:outline-none focus:ring-2 ${
+                        fieldErrors.adminCode
+                          ? "border-rose-300 bg-rose-50/30 focus:ring-rose-500/20 text-rose-900"
+                          : "border-indigo-200 focus:ring-indigo-500/20 text-slate-800"
+                      }`}
+                    />
+                  </div>
+                  {fieldErrors.adminCode && (
+                    <p className="text-xs text-rose-600 font-medium flex items-center gap-1 mt-1.5" role="alert">
+                      <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                      <span>{fieldErrors.adminCode}</span>
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* Full Name */}
               <div>

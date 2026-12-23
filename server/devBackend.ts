@@ -12,29 +12,42 @@ import { extractRedirectingLinks } from "./redirectExtractor.js";
 import { extractMetaForUrls } from "./metaExtractor.js";
 import { runSuperCustomAudit } from "./superCustomAudit.js";
 import { validateWebsiteUrl, validateCallbackUrl } from "./ssrfValidator.js";
+import { checkOptionalAuditApiKey, checkRateLimit, getClientIp } from "./rateLimiter.js";
 import type { AuditResult, OdAuditRequest } from "../src/types.js";
 
-function parseJsonBody(req: IncomingMessage): Promise<{ data: Record<string, unknown>; error?: string }> {
+const MAX_JSON_BODY_BYTES = 1024 * 1024; // 1 MB
+
+function parseJsonBody(req: IncomingMessage): Promise<{ data: Record<string, unknown>; error?: string; statusCode?: number }> {
   return new Promise((resolve) => {
     let data = "";
-    req.on("data", (chunk) => {
+    let size = 0;
+    let aborted = false;
+    req.on("data", (chunk: Buffer | string) => {
+      if (aborted) return;
+      size += typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.length;
+      if (size > MAX_JSON_BODY_BYTES) {
+        aborted = true;
+        resolve({ data: {}, error: "Payload too large (max 1 MB).", statusCode: 413 });
+        return;
+      }
       data += chunk;
     });
     req.on("end", () => {
+      if (aborted) return;
       if (!data || data.trim().length === 0) {
         return resolve({ data: {} });
       }
       try {
         const parsed = JSON.parse(data);
         if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-          return resolve({ data: {}, error: "JSON payload must be a key-value object." });
+          return resolve({ data: {}, error: "JSON payload must be a key-value object.", statusCode: 400 });
         }
         resolve({ data: parsed });
       } catch {
-        resolve({ data: {}, error: "Malformed JSON payload." });
+        resolve({ data: {}, error: "Malformed JSON payload.", statusCode: 400 });
       }
     });
-    req.on("error", (err) => resolve({ data: {}, error: err.message }));
+    req.on("error", (err) => resolve({ data: {}, error: err.message, statusCode: 400 }));
   });
 }
 
@@ -252,7 +265,8 @@ export function devBackendPlugin(): Plugin {
           !url.startsWith("/api/extract-sitemap") &&
           !url.startsWith("/api/extract-redirects") &&
           !url.startsWith("/api/extract-meta") &&
-          !url.startsWith("/api/super-custom-audit")
+          !url.startsWith("/api/super-custom-audit") &&
+          !url.startsWith("/api/auth/verify-admin-code")
         ) {
           return next();
         }
@@ -529,9 +543,23 @@ export function devBackendPlugin(): Plugin {
 
           // 2. SEO Audit & Sitemap Crawl (Single & Batch)
           if (endpoint === "seo-audit" || endpoint === "api/seo-audit" || url.startsWith("/api/seo-audit")) {
-            const { data: body, error: parseError } = await parseJsonBody(req);
+            const keyCheck = checkOptionalAuditApiKey(req);
+            if (!keyCheck.allowed) {
+              return sendJson(res, 401, { error: keyCheck.error });
+            }
+            const rate = checkRateLimit(
+              `seo-audit:${getClientIp(req)}`,
+              Math.max(1, Number(process.env.AUDIT_RATE_LIMIT_MAX) || 20),
+              60 * 1000
+            );
+            res.setHeader("X-RateLimit-Remaining", String(rate.remaining));
+            if (!rate.allowed) {
+              res.setHeader("Retry-After", String(Math.ceil(rate.resetMs / 1000)));
+              return sendJson(res, 429, { error: "Rate limit exceeded. Please try again shortly." });
+            }
+            const { data: body, error: parseError, statusCode } = await parseJsonBody(req);
             if (parseError) {
-              return sendJson(res, 400, { error: parseError });
+              return sendJson(res, statusCode || 400, { error: parseError });
             }
             if (!body.url && (!Array.isArray(body.urls) || body.urls.length === 0)) {
               return sendJson(res, 400, { error: "URL or array of URLs is required" });
@@ -644,12 +672,26 @@ export function devBackendPlugin(): Plugin {
             if (req.method !== "POST") {
               return sendJson(res, 405, { success: false, error: "Method Not Allowed. Use POST." });
             }
-            const { data: body, error: parseError } = await parseJsonBody(req);
+            const keyCheck = checkOptionalAuditApiKey(req);
+            if (!keyCheck.allowed) {
+              return sendJson(res, 401, { success: false, error: keyCheck.error });
+            }
+            const rate = checkRateLimit(
+              `super-custom:${getClientIp(req)}`,
+              Math.max(1, Number(process.env.SUPER_CUSTOM_RATE_LIMIT_MAX) || 10),
+              60 * 1000
+            );
+            res.setHeader("X-RateLimit-Remaining", String(rate.remaining));
+            if (!rate.allowed) {
+              res.setHeader("Retry-After", String(Math.ceil(rate.resetMs / 1000)));
+              return sendJson(res, 429, { success: false, error: "Rate limit exceeded. Please try again shortly." });
+            }
+            const { data: body, error: parseError, statusCode } = await parseJsonBody(req);
             if (parseError) {
-              return sendJson(res, 400, { success: false, error: parseError });
+              return sendJson(res, statusCode || 400, { success: false, error: parseError });
             }
             const targetUrl = typeof body.url === "string" && body.url.trim() ? body.url.trim() : "https://signeasy.com/home-page";
-            const maxPages = typeof body.maxPages === "number" && Number.isFinite(body.maxPages) ? body.maxPages : 500;
+            const maxPages = typeof body.maxPages === "number" && Number.isFinite(body.maxPages) ? body.maxPages : 0;
             const result = await runSuperCustomAudit({ url: targetUrl, maxPages });
             return sendJson(res, 200, result);
           }
@@ -750,6 +792,55 @@ export function devBackendPlugin(): Plugin {
               timestamp: new Date().toISOString(),
               target: payload.website_url || null,
             });
+          }
+
+          // 6. Server-side Admin Tier Registration Invite Code Verification
+          if (endpoint === "auth/verify-admin-code" || url.startsWith("/api/auth/verify-admin-code")) {
+            const clientIp = getClientIp(req);
+            const rl = checkRateLimit(`admin-code:${clientIp}`, 10, 15 * 60 * 1000);
+            if (!rl.allowed) {
+              res.setHeader("Retry-After", String(rl.retryAfterSec));
+              return sendJson(res, 429, {
+                ok: false,
+                error: `Too many attempts. Please wait ${rl.retryAfterSec} seconds and try again.`,
+              });
+            }
+
+            const expectedCode = (process.env.ADMIN_REGISTRATION_CODE || "").trim();
+            if (!expectedCode) {
+              return sendJson(res, 403, {
+                ok: false,
+                configured: false,
+                error:
+                  "Admin tier registration requires ADMIN_REGISTRATION_CODE to be set on the server. Register as User tier to start right away.",
+              });
+            }
+
+            const { data: body, error: bodyErr, statusCode: bodyStatus } = await parseJsonBody(req);
+            if (bodyErr) {
+              return sendJson(res, bodyStatus || 400, { ok: false, error: bodyErr });
+            }
+
+            const suppliedCode = typeof body.code === "string" ? body.code.trim() : "";
+            if (!suppliedCode) {
+              return sendJson(res, 400, {
+                ok: false,
+                configured: true,
+                error: "Admin invite code is required.",
+              });
+            }
+
+            const hashA = crypto.createHash("sha256").update(suppliedCode).digest();
+            const hashB = crypto.createHash("sha256").update(expectedCode).digest();
+            if (!crypto.timingSafeEqual(hashA, hashB)) {
+              return sendJson(res, 403, {
+                ok: false,
+                configured: true,
+                error: "Invalid Admin invite code. Please check the code or register as User tier.",
+              });
+            }
+
+            return sendJson(res, 200, { ok: true, configured: true });
           }
 
           return sendJson(res, 404, { error: `Endpoint ${endpoint} not found` });

@@ -1,5 +1,5 @@
 import type { CheckResult, AuditResult, CheckCategory } from "@/types";
-import { getIssueCatalogEntry } from "@/lib/issueCatalog";
+import { getIssueCatalogEntry, normalizeH1Check } from "@/lib/issueCatalog";
 
 export type SemrushPillarId =
   | "crawlability"
@@ -124,13 +124,43 @@ export const SEMRUSH_GUIDANCE: Record<string, SemrushIssueGuidance> = {
   },
   h1: {
     whyItMatters:
-      "The H1 heading is the primary topical signpost on the page. Missing, multiple, or empty H1 tags confuse search engine crawlers regarding what topic the page should rank for.",
+      "The H1 heading is the primary topical signpost on the page. Without an H1 tag, users, screen readers, and search crawlers lack a clear main heading.",
     howToFix:
-      "Use exactly one descriptive H1 heading at the top of the main content area. Demote secondary headings to H2 and H3 tags.",
+      "Add exactly one visible, descriptive H1 heading at the top of the main content area.",
     codeSnippet: `<h1>Primary Keyword Focused Page Title</h1>\n<h2>Supporting Section Heading</h2>`,
     snippetLanguage: "html",
     difficulty: "Easy (5 mins)",
     impactBoost: 6,
+  },
+  "h1-missing": {
+    whyItMatters:
+      "No H1 heading was found on the page. Without an H1, users, screen readers, and search crawlers lack a clear main heading.",
+    howToFix:
+      "Add exactly one visible, descriptive H1 heading at the top of the main content area.",
+    codeSnippet: `<h1>Primary Keyword Focused Page Title</h1>\n<h2>Supporting Section Heading</h2>`,
+    snippetLanguage: "html",
+    difficulty: "Easy (5 mins)",
+    impactBoost: 6,
+  },
+  "h1-empty": {
+    whyItMatters:
+      "An H1 element exists in the HTML, but it contains no readable text or accessible label.",
+    howToFix:
+      "Populate the H1 tag with clear descriptive text, or remove the empty tag and wrap the main headline in H1.",
+    codeSnippet: `<h1>Primary Keyword Focused Page Title</h1>`,
+    snippetLanguage: "html",
+    difficulty: "Easy (5 mins)",
+    impactBoost: 6,
+  },
+  "h1-multiple": {
+    whyItMatters:
+      "Multiple H1 tags were detected on the page. This is a warning rather than a missing-heading error, though a single primary H1 creates a cleaner hierarchy.",
+    howToFix:
+      "Keep one primary H1 for the main topic and demote extra H1 tags to H2 or H3.",
+    codeSnippet: `<h1>Main Page Topic</h1>\n<h2>Secondary Section Heading</h2>`,
+    snippetLanguage: "html",
+    difficulty: "Easy (5 mins)",
+    impactBoost: 3,
   },
   headings: {
     whyItMatters:
@@ -304,7 +334,7 @@ export function getIssueGuidance(check: CheckResult): SemrushIssueGuidance {
  * Categorizes all audit checks into the 6 SEMrush Thematic Pillars
  */
 export function buildSemrushPillars(result: AuditResult): SemrushPillarData[] {
-  const checks = result.checks || [];
+  const checks = (result.checks || []).map((c) => normalizeH1Check(c));
 
   const pillarDefinitions: {
     id: SemrushPillarId;
@@ -364,7 +394,7 @@ export function buildSemrushPillars(result: AuditResult): SemrushPillarData[] {
       shortLabel: "On-Page SEO",
       description: "Title & meta description length, H1 structure, content depth, image alt text, E-E-A-T attribution",
       icon: "FileText",
-      checkIds: ["title", "meta-description", "h1", "headings", "content-length", "duplicate-content", "duplicate-title", "duplicate-meta-description", "duplicate-h1", "keyword-density", "author-publisher", "img-alt", "html-lang"],
+      checkIds: ["title", "meta-description", "h1", "h1-missing", "h1-empty", "h1-multiple", "headings", "content-length", "duplicate-content", "duplicate-title", "duplicate-meta-description", "duplicate-h1", "keyword-density", "author-publisher", "img-alt", "html-lang"],
       fallbackCategory: "on-page",
     },
   ];
@@ -439,7 +469,8 @@ export function getTopBottlenecks(result: AuditResult, url: string): SemrushBott
   const checks = result.checks || [];
   const actionItems = checks.filter((c) => c.status === "fail" || c.status === "warn");
 
-  const bottlenecks: SemrushBottleneck[] = actionItems.map((check) => {
+  const bottlenecks: SemrushBottleneck[] = actionItems.map((rawCheck) => {
+    const check = normalizeH1Check(rawCheck);
     const guidance = getIssueGuidance(check);
     const severity: "error" | "warning" | "notice" =
       check.status === "fail" ? "error" : "warning";

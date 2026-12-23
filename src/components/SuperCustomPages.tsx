@@ -63,9 +63,14 @@ const LIST_GROUPS = [
   "7 Conversion (tools, comparisons)",
 ];
 
-export function SuperCustomPages() {
+interface SuperCustomPagesProps {
+  onCheckCredit?: () => Promise<{ allowed: boolean; message?: string }>;
+  onConsumeCredit?: () => Promise<{ allowed: boolean; message?: string }>;
+}
+
+export function SuperCustomPages({ onCheckCredit, onConsumeCredit }: SuperCustomPagesProps = {}) {
   const [targetUrl, setTargetUrl] = useState("https://signeasy.com/home-page");
-  const [maxPages, setMaxPages] = useState(500);
+  const [maxPages, setMaxPages] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SuperCustomAuditResult | null>(null);
@@ -76,6 +81,8 @@ export function SuperCustomPages() {
   const [searchQuery, setSearchQuery] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [urlLimits, setUrlLimits] = useState<Record<string, number>>({});
+  const URL_PAGE_SIZE = 50;
 
   const handleRun = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,6 +90,14 @@ export function SuperCustomPages() {
     setLoading(true);
     setError(null);
     try {
+      if (onCheckCredit) {
+        const creditCheck = await onCheckCredit();
+        if (!creditCheck.allowed) {
+          setError(creditCheck.message || "Credit limit reached.");
+          return;
+        }
+      }
+
       const res = await fetch("/api/super-custom-audit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -93,6 +108,7 @@ export function SuperCustomPages() {
         throw new Error(data.error || `Request failed (${res.status})`);
       }
       setResult(data);
+      if (onConsumeCredit) await onConsumeCredit();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to run Super Custom Pages audit.");
     } finally {
@@ -190,6 +206,7 @@ export function SuperCustomPages() {
             aria-label="Max pages to scan"
             className="px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700"
           >
+            <option value={0}>All sitemap pages</option>
             <option value={100}>Up to 100 pages</option>
             <option value={500}>Up to 500 pages</option>
             <option value={1000}>Up to 1,000 pages</option>
@@ -221,7 +238,10 @@ export function SuperCustomPages() {
             <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs">
               <div className="text-[11px] font-bold uppercase text-slate-400">Pages Scanned</div>
               <div className="text-2xl font-black text-slate-800 mt-1">{result.pagesScanned}</div>
-              <div className="text-[11px] text-slate-400">{result.totalUrlsDiscovered} discovered • {(result.durationMs / 1000).toFixed(1)}s</div>
+              <div className="text-[11px] text-slate-400">
+                {result.totalUrlsDiscovered} discovered • {(result.durationMs / 1000).toFixed(1)}s
+                {result.partial ? " • partial (time limit)" : ""}
+              </div>
             </div>
             <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs">
               <div className="text-[11px] font-bold uppercase text-slate-400">Active Issues</div>
@@ -423,32 +443,74 @@ export function SuperCustomPages() {
                         {iss.affectedUrls.length === 0 ? (
                           <div className="text-slate-400">No affected URLs detected on crawled pages.</div>
                         ) : (
-                          <div className="max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
-                            {iss.affectedUrls.map((hit) => (
-                              <div key={hit.url} className="px-3 py-2 flex items-center justify-between gap-3">
-                                <div className="min-w-0">
-                                  <a
-                                    href={hit.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="font-medium text-indigo-700 hover:underline truncate block"
-                                  >
-                                    {hit.url}
-                                  </a>
-                                  <div className="text-[11px] text-slate-500 truncate">{hit.evidence}</div>
+                          (() => {
+                            const visibleLimit = urlLimits[iss.id] || URL_PAGE_SIZE;
+                            const visibleHits = iss.affectedUrls.slice(0, visibleLimit);
+                            const remaining = iss.affectedUrls.length - visibleHits.length;
+                            return (
+                              <div className="space-y-2">
+                                <div className="max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
+                                  {visibleHits.map((hit) => (
+                                    <div key={hit.url} className="px-3 py-2 flex items-center justify-between gap-3">
+                                      <div className="min-w-0">
+                                        <a
+                                          href={hit.url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="font-medium text-indigo-700 hover:underline truncate block"
+                                        >
+                                          {hit.url}
+                                        </a>
+                                        <div className="text-[11px] text-slate-500 truncate">{hit.evidence}</div>
+                                      </div>
+                                      <a
+                                        href={hit.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-slate-400 hover:text-indigo-600 shrink-0"
+                                        aria-label={`Open ${hit.url}`}
+                                      >
+                                        <ExternalLink className="w-3.5 h-3.5" />
+                                      </a>
+                                    </div>
+                                  ))}
                                 </div>
-                                <a
-                                  href={hit.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-slate-400 hover:text-indigo-600 shrink-0"
-                                  aria-label={`Open ${hit.url}`}
-                                >
-                                  <ExternalLink className="w-3.5 h-3.5" />
-                                </a>
+                                {remaining > 0 && (
+                                  <div className="flex items-center justify-between text-[11px] text-slate-500 px-1">
+                                    <span>
+                                      Showing {visibleHits.length} of {iss.affectedUrls.length} URLs
+                                    </span>
+                                    <div className="flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setUrlLimits((prev) => ({
+                                            ...prev,
+                                            [iss.id]: (prev[iss.id] || URL_PAGE_SIZE) + URL_PAGE_SIZE,
+                                          }))
+                                        }
+                                        className="font-bold text-indigo-600 hover:underline cursor-pointer"
+                                      >
+                                        Show {Math.min(URL_PAGE_SIZE, remaining)} more
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setUrlLimits((prev) => ({
+                                            ...prev,
+                                            [iss.id]: iss.affectedUrls.length,
+                                          }))
+                                        }
+                                        className="font-bold text-slate-600 hover:underline cursor-pointer"
+                                      >
+                                        Show all
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
                               </div>
-                            ))}
-                          </div>
+                            );
+                          })()
                         )}
                       </div>
                     )}

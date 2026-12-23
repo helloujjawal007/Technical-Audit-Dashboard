@@ -26,6 +26,7 @@ interface CrmSidebarProps {
   userEmail?: string | null;
   isGuest: boolean;
   isAdmin: boolean;
+  roleLabel?: string;
   guestCredits: number | null;
   auditCount: number;
   odActiveCount: number;
@@ -47,6 +48,7 @@ export function CrmSidebar({
   userEmail,
   isGuest,
   isAdmin,
+  roleLabel,
   guestCredits,
   auditCount,
   odActiveCount,
@@ -79,22 +81,15 @@ export function CrmSidebar({
             title="SEO Audit Pro"
           >
             <div className="relative flex-shrink-0">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-teal-500 to-emerald-400 flex items-center justify-center shadow-lg shadow-teal-500/20 group-hover:scale-105 transition-transform">
+              <div className="w-9 h-9 rounded-lg bg-blue-700 flex items-center justify-center">
                 <FileSearch className="w-4.5 h-4.5 text-white" />
               </div>
-              <span className="absolute -top-0.5 -right-0.5 flex h-2.5 w-2.5">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500 ring-2 ring-slate-900" />
-              </span>
             </div>
             {!isCompact && (
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-extrabold tracking-tight text-white truncate">
+                  <span className="text-sm font-bold tracking-tight text-white truncate">
                     SEO Audit Pro
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-teal-500/15 text-teal-300 border border-teal-500/30 uppercase tracking-wider">
-                    CRM
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400 truncate">
@@ -176,19 +171,19 @@ export function CrmSidebar({
                       type="button"
                       onClick={() => handleSelect(item.key)}
                       title={isCompact ? item.label : undefined}
-                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer group ${
+                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer group ${
                         isCompact ? "justify-center" : "justify-between"
                       } ${
                         isActive
-                          ? "bg-teal-500/15 text-white border border-teal-500/30 shadow-xs"
-                          : "text-slate-400 hover:text-white hover:bg-slate-800/70 border border-transparent"
+                          ? "bg-blue-600/20 text-white border border-blue-500/40"
+                          : "text-slate-400 hover:text-white hover:bg-slate-800/80 border border-transparent"
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <Icon
                           className={`w-4 h-4 flex-shrink-0 transition-colors ${
                             isActive
-                              ? "text-teal-400"
+                              ? "text-blue-400"
                               : "text-slate-400 group-hover:text-slate-200"
                           }`}
                         />
@@ -284,7 +279,7 @@ export function CrmSidebar({
                   )}
                 </div>
                 <p className="text-[11px] text-slate-400 truncate">
-                  {userEmail || (isAdmin ? "Super Admin" : "Member")}
+                  {userEmail || roleLabel || (isAdmin ? "Admin" : "User")}
                 </p>
               </div>
               <Coins className="w-3.5 h-3.5 text-slate-500 group-hover:text-teal-400 transition flex-shrink-0" />

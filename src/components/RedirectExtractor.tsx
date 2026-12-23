@@ -20,9 +20,11 @@ import type { RedirectExtractionResult, RedirectingLinkEntry } from "@/types";
 
 interface RedirectExtractorProps {
   onAuditSinglePage?: (url: string) => void;
+  onCheckCredit?: () => Promise<{ allowed: boolean; message?: string }>;
+  onConsumeCredit?: () => Promise<{ allowed: boolean; message?: string }>;
 }
 
-export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps) {
+export function RedirectExtractor({ onAuditSinglePage, onCheckCredit, onConsumeCredit }: RedirectExtractorProps) {
   const [mode, setMode] = useState<"crawl" | "single" | "batch">("crawl");
   const [targetUrl, setTargetUrl] = useState("");
   const [batchUrlsInput, setBatchUrlsInput] = useState("");
@@ -70,6 +72,14 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
     setProgressText("");
 
     try {
+      if (onCheckCredit) {
+        const creditCheck = await onCheckCredit();
+        if (!creditCheck.allowed) {
+          setError(creditCheck.message || "Credit limit reached.");
+          return;
+        }
+      }
+
       // Single Page mode: 1 direct request
       if (mode === "single") {
         setProgressText("Scanning page & probing internal links...");
@@ -83,6 +93,7 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
           setResult(null);
         } else {
           setResult(data);
+          if (onConsumeCredit) await onConsumeCredit();
         }
         return;
       }
@@ -257,6 +268,9 @@ export function RedirectExtractor({ onAuditSinglePage }: RedirectExtractorProps)
       if (stopRef.current) {
         allWarnings.push(`Scan stopped by user at ${totalPagesScanned} pages.`);
         setResult((prev) => (prev ? { ...prev, warnings: [...allWarnings] } : prev));
+      }
+      if (totalPagesScanned > 0 && onConsumeCredit) {
+        await onConsumeCredit();
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to extract redirecting internal links.");

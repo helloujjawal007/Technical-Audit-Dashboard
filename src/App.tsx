@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, lazy, Suspense } from "react"
 import { AlertCircle, Loader2, History, Ghost, BarChart3, ArrowLeft, CheckCircle2, ArrowRight } from "lucide-react";
 import { supabase, HISTORY_SUMMARY_COLUMNS } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
-import { isSuperAdminUser } from "@/lib/admin";
+import { ROLE_LABELS } from "@/lib/admin";
 import { invokeEdgeFunction } from "@/lib/api";
 import { AuditForm } from "@/components/AuditForm";
 import { SitemapExtractor } from "@/components/SitemapExtractor";
@@ -25,6 +25,7 @@ import {
 } from "@/lib/stealthQueue";
 import { getCreditUsage, getAllCreditUsage, recordCreditUsage, canStartAudit, getGuestCreditUsage, recordGuestCreditUsage, canStartGuestAudit } from "@/lib/credits";
 import { scoreColor, type AuditResult, type AuditRow, type AuditMode, type AuditDepth, type CrawlPageResult, type CustomExtractionFields } from "@/types";
+import { getStoredSelectedSuites, setStoredSelectedSuites, setStoredAuditSuite, type AuditSuite } from "@/components/SuiteSwitcher";
 
 // Code-split heavy modals and secondary views for optimal initial bundle & load time
 const AuthPage = lazy(() => import("@/components/AuthPage").then((m) => ({ default: m.AuthPage })));
@@ -53,7 +54,8 @@ function App() {
     guest,
     signInAsGuest,
     exitGuest,
-    subscription,
+    effectiveRole,
+    setLoginRole,
     isRecovery,
     clearRecovery,
     authUrlError,
@@ -67,8 +69,8 @@ function App() {
     notifyPasswordResetSuccess,
   } = useAuth();
 
-  const isSuperAdmin = Boolean(subscription?.tier === "admin" || isSuperAdminUser(user));
-  const isAdmin = isSuperAdmin;
+  const isSuperAdmin = effectiveRole === "super_admin";
+  const isAdmin = effectiveRole === "admin" || isSuperAdmin;
 
   const [activeNav, setActiveNav] = useState<NavPage>("audit");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -86,6 +88,7 @@ function App() {
   const [audits, setAudits] = useState<AuditRow[]>([]);
   const [selected, setSelected] = useState<AuditRow | null>(null);
   const [result, setResult] = useState<AuditResult | null>(null);
+  const [activeSuites, setActiveSuites] = useState<AuditSuite[]>(() => getStoredSelectedSuites());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(true);
@@ -251,8 +254,54 @@ function App() {
 
   const refreshCreditUsage = useCallback(async () => {
     if (!user) return;
-    await getAllCreditUsage(user.id);
-  }, [user]);
+    await getAllCreditUsage(user.id, effectiveRole);
+  }, [user, effectiveRole]);
+
+  const checkToolCredit = useCallback(
+    async (actionType: AuditMode = "single"): Promise<{ allowed: boolean; message?: string }> => {
+      if (user) {
+        const usage = await getCreditUsage(user.id, actionType, effectiveRole);
+        const check = canStartAudit(usage);
+        if (!check.allowed) {
+          setCreditError(check.message || "Credit limit reached.");
+          return { allowed: false, message: check.message || "Credit limit reached." };
+        }
+        setCreditError(null);
+        return { allowed: true };
+      }
+      if (guest) {
+        const check = await canStartGuestAudit(guest.ipKey);
+        if (!check.allowed) {
+          setCreditError(check.message || "Guest credit limit reached.");
+          return { allowed: false, message: check.message || "Guest credit limit reached." };
+        }
+        setCreditError(null);
+        return { allowed: true };
+      }
+      return { allowed: false, message: "Please sign in to run this tool." };
+    },
+    [user, guest, effectiveRole]
+  );
+
+  const consumeToolCredit = useCallback(
+    async (actionType: AuditMode = "single"): Promise<{ allowed: boolean; message?: string }> => {
+      if (user) {
+        await recordCreditUsage(user.id, actionType, 1);
+        await refreshCreditUsage();
+        setCreditError(null);
+        return { allowed: true };
+      }
+      if (guest) {
+        await recordGuestCreditUsage(guest.ipKey);
+        const updated = await getGuestCreditUsage(guest.ipKey);
+        setGuestCredits(updated.remaining);
+        setCreditError(null);
+        return { allowed: true };
+      }
+      return { allowed: false, message: "Please sign in to run this tool." };
+    },
+    [user, guest, refreshCreditUsage]
+  );
 
   useEffect(() => {
     if (user) {
@@ -271,10 +320,21 @@ function App() {
     });
   };
 
-  const handleAudit = async (input: string, mode: AuditMode, depth: AuditDepth) => {
+  const handleAudit = async (
+    input: string,
+    mode: AuditMode,
+    depth: AuditDepth,
+    extractionFields?: CustomExtractionFields,
+    selectedSuites?: AuditSuite[]
+  ) => {
+    if (selectedSuites && selectedSuites.length > 0) {
+      setActiveSuites(selectedSuites);
+      setStoredSelectedSuites(selectedSuites);
+      setStoredAuditSuite(selectedSuites[0]);
+    }
     // Check credits — user or guest
     if (user) {
-      const usage = await getCreditUsage(user.id, mode);
+      const usage = await getCreditUsage(user.id, mode, effectiveRole);
       const check = canStartAudit(usage);
       if (!check.allowed) {
         setCreditError(check.message || "Credit limit reached.");
@@ -300,11 +360,13 @@ function App() {
     cancelRef.current = false;
     setForegroundAuditActive(true);
 
+    let auditSucceeded = false;
+
     try {
       if (mode === "multiple" || mode === "staging") {
         setView("crawl");
-        await handleMultipleAudit(input, mode, depth);
-        if (user) await fetchAudits();
+        auditSucceeded = await handleMultipleAudit(input, mode, depth);
+        if (auditSucceeded && user) await fetchAudits();
       } else if (mode === "single") {
         setView("single");
         const normalized = normalizeUrl(input);
@@ -349,24 +411,55 @@ function App() {
           audit_type: "single",
           audit_depth: depth,
         });
+        auditSucceeded = true;
 
+        if (user) {
+          await fetchAudits();
+        }
+      } else if (mode === "custom") {
+        setView("single");
+        const normalized = normalizeUrl(input);
+        const res = await auditSinglePage(normalized, undefined, depth, "custom", extractionFields);
+        setResult(res);
+        const nowIso = new Date().toISOString();
+        setSelected({
+          id: res.auditId || "local-" + Date.now(),
+          url: normalized,
+          created_at: nowIso,
+          updated_at: nowIso,
+          status: "completed",
+          score: res.score,
+          title: res.title,
+          description: res.description,
+          checks: res.checks,
+          result_data: res,
+          error: null,
+          user_id: user?.id || null,
+          audit_type: "custom",
+          audit_depth: depth,
+        });
+        auditSucceeded = true;
         if (user) {
           await fetchAudits();
         }
       } else {
         // Full crawl mode across all pages
         setView("crawl");
-        await handleCrawlAudit(normalizeUrl(input), "crawl", depth);
-        if (user) {
+        auditSucceeded = await handleCrawlAudit(normalizeUrl(input), "crawl", depth);
+        if (auditSucceeded && user) {
           await fetchAudits();
         }
       }
+    } catch (err) {
+      auditSucceeded = false;
+      setError(err instanceof Error ? err.message : "Audit failed. Please check the URL and try again.");
     } finally {
       setLoading(false);
       setForegroundAuditActive(false);
     }
 
-    // Record credit usage
+    // Record credit usage only when an audit actually ran successfully
+    if (!auditSucceeded) return;
     if (user) {
       await recordCreditUsage(user.id, mode, 1);
       await refreshCreditUsage();
@@ -573,7 +666,7 @@ function App() {
     }
   };
 
-  const handleMultipleAudit = async (rawInput: string, auditType: AuditMode, depth: AuditDepth) => {
+  const handleMultipleAudit = async (rawInput: string, auditType: AuditMode, depth: AuditDepth): Promise<boolean> => {
     const urls = rawInput
       .split(/[\n,]/)
       .map((u) => normalizeUrl(u))
@@ -583,16 +676,17 @@ function App() {
 
     if (uniqueUrls.length === 0) {
       setError("No valid URLs found. Please paste at least one URL.");
-      return;
+      return false;
     }
 
     setCrawlTotalDiscovered(uniqueUrls.length);
 
     // Audit all URLs in foreground (up to the 6-minute time budget in auditMultiplePages)
     await auditMultiplePages(uniqueUrls, auditType, depth);
+    return true;
   };
 
-  const handleCrawlAudit = async (normalizedUrl: string, auditType: AuditMode, depth: AuditDepth) => {
+  const handleCrawlAudit = async (normalizedUrl: string, auditType: AuditMode, depth: AuditDepth): Promise<boolean> => {
     setIsCrawling(true);
     setForegroundAuditActive(true);
     setError(null);
@@ -616,11 +710,13 @@ function App() {
 
       // Audit all discovered pages in foreground (up to the 6-minute time budget in auditMultiplePages)
       await auditMultiplePages(urls, auditType, depth);
+      return true;
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Crawl failed";
       setError(msg);
       setIsCrawling(false);
       setForegroundAuditActive(false);
+      return false;
     }
   };
 
@@ -909,6 +1005,7 @@ function App() {
       >
         <AuthPage
           onGuestLogin={signInAsGuest}
+          onSelectLoginRole={setLoginRole}
           isRecoveryMode={isRecovery}
           onRecoveryComplete={clearRecovery}
           onPasswordResetSuccess={notifyPasswordResetSuccess}
@@ -935,6 +1032,7 @@ function App() {
         userEmail={user?.email || null}
         isGuest={isGuest}
         isAdmin={isAdmin}
+        roleLabel={ROLE_LABELS[effectiveRole]}
         guestCredits={guestCredits}
         auditCount={audits.length}
         odActiveCount={odActiveCount}
@@ -1014,6 +1112,8 @@ function App() {
             <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-2xs">
               <SitemapExtractor
                 isInline={true}
+                onCheckCredit={() => checkToolCredit("single")}
+                onConsumeCredit={() => consumeToolCredit("single")}
                 onSendToBatchAudit={(urls) => {
                   setPendingBatchUrls(urls.join("\n"));
                   setActiveNav("audit");
@@ -1035,6 +1135,8 @@ function App() {
           {activeNav === "redirects" && (
             <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-2xs">
               <RedirectExtractor
+                onCheckCredit={() => checkToolCredit("single")}
+                onConsumeCredit={() => consumeToolCredit("single")}
                 onAuditSinglePage={(url) => {
                   setActiveNav("audit");
                   handleAudit(url, "single", "deep");
@@ -1049,6 +1151,8 @@ function App() {
             <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-2xs">
               <MetaExtractor
                 initialUrls={pendingMetaUrls}
+                onCheckCredit={() => checkToolCredit("single")}
+                onConsumeCredit={() => consumeToolCredit("single")}
                 onAuditSinglePage={(url) => {
                   setActiveNav("audit");
                   handleAudit(url, "single", "deep");
@@ -1067,7 +1171,10 @@ function App() {
                 </div>
               }
             >
-              <SuperCustomPages />
+              <SuperCustomPages
+                onCheckCredit={() => checkToolCredit("single")}
+                onConsumeCredit={() => consumeToolCredit("single")}
+              />
             </Suspense>
           )}
 
@@ -1271,6 +1378,7 @@ function App() {
                     isCrawling={isCrawling}
                     paused={paused}
                     totalDiscoveredUrls={crawlTotalDiscovered || undefined}
+                    selectedSuites={activeSuites}
                     onOpenStealthQueue={isAdmin ? () => setStealthQueueOpen(true) : undefined}
                   />
                 ) : result && selected ? (
@@ -1278,6 +1386,7 @@ function App() {
                     result={result}
                     url={selected.url}
                     auditId={selected.id}
+                    selectedSuites={activeSuites}
                     onDelete={() => handleDelete(selected.id)}
                     onCreateSiteDashboard={isAdmin ? () => setActiveNav("site-dashboard") : undefined}
                   />
@@ -1314,7 +1423,7 @@ function App() {
             userName={userName}
             userEmail={user?.email || null}
             isAdmin={isAdmin}
-            tier={subscription?.tier || "free"}
+            tier={effectiveRole}
             initialPromptSetPassword={initialPromptSetPassword}
           />
         </Suspense>

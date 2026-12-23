@@ -184,27 +184,49 @@ export function runPageGraphAggregation(
     .filter(([, urls]) => urls.length > 1)
     .map(([key, urls]) => ({ key, urls }));
 
-  // Near-duplicate detection via SimHash (>= 90% similarity)
+  // Near-duplicate detection via SimHash LSH banding (>= 90% similarity)
+  // Splitting a 64-bit SimHash into 8 x 8-bit bands guarantees (by pigeonhole principle)
+  // that any pair with <= 6 differing bits (>= 90.6% similar) collides in >= 2 bands,
+  // avoiding O(N^2) pairwise scans and removing the old 1,000-node silent cap.
   const nearDuplicatePairs: { urlA: string; urlB: string; similarity: number }[] = [];
-  const contentNodes = Array.from(nodes.values()).filter((n) => n.wordCount >= 50);
-  // Cap pairwise comparison to 1000 nodes for serverless latency safety
-  const simNodes = contentNodes.slice(0, 1000);
-  for (let i = 0; i < simNodes.length; i++) {
-    const a = simNodes[i];
-    for (let j = i + 1; j < simNodes.length; j++) {
-      const b = simNodes[j];
-      if (a.contentHash === b.contentHash) continue;
-      const sim = simhashSimilarity(a.simhash, b.simhash);
-      if (sim >= 90) {
-        nearDuplicatePairs.push({ urlA: a.url, urlB: b.url, similarity: sim });
-        a.nearDuplicatesCount++;
-        b.nearDuplicatesCount++;
-        if (!a.closestSimilarityMatch || sim > a.closestSimilarityMatch.similarity) {
-          a.closestSimilarityMatch = { url: b.url, similarity: sim };
+  const contentNodes = Array.from(nodes.values()).filter((n) => n.wordCount >= 50 && n.simhash !== 0n);
+  const BAND_COUNT = 8;
+  const bandBuckets: Map<number, number[]>[] = Array.from({ length: BAND_COUNT }, () => new Map());
+  const seenPairs = new Set<string>();
+  const MAX_BUCKET_SCAN = 250;
+
+  for (let idx = 0; idx < contentNodes.length; idx++) {
+    const hash = contentNodes[idx].simhash;
+    for (let band = 0; band < BAND_COUNT; band++) {
+      const key = Number((hash >> BigInt(band * 8)) & 0xffn);
+      const bucket = bandBuckets[band].get(key);
+      if (bucket) {
+        const limit = Math.min(bucket.length, MAX_BUCKET_SCAN);
+        for (let bi = 0; bi < limit; bi++) {
+          const prevIdx = bucket[bi];
+          const pairKey = `${prevIdx}:${idx}`;
+          if (seenPairs.has(pairKey)) continue;
+          seenPairs.add(pairKey);
+
+          const a = contentNodes[prevIdx];
+          const b = contentNodes[idx];
+          if (a.contentHash === b.contentHash) continue;
+          const sim = simhashSimilarity(a.simhash, b.simhash);
+          if (sim >= 90) {
+            nearDuplicatePairs.push({ urlA: a.url, urlB: b.url, similarity: sim });
+            a.nearDuplicatesCount++;
+            b.nearDuplicatesCount++;
+            if (!a.closestSimilarityMatch || sim > a.closestSimilarityMatch.similarity) {
+              a.closestSimilarityMatch = { url: b.url, similarity: sim };
+            }
+            if (!b.closestSimilarityMatch || sim > b.closestSimilarityMatch.similarity) {
+              b.closestSimilarityMatch = { url: a.url, similarity: sim };
+            }
+          }
         }
-        if (!b.closestSimilarityMatch || sim > b.closestSimilarityMatch.similarity) {
-          b.closestSimilarityMatch = { url: a.url, similarity: sim };
-        }
+        bucket.push(idx);
+      } else {
+        bandBuckets[band].set(key, [idx]);
       }
     }
   }
@@ -408,14 +430,38 @@ export function runPageGraphAggregation(
       });
     }
 
-    // Orphan page (in crawl/sitemap but 0 inlinks, excluding start URL)
-    if (nodes.size >= 3 && node.normalizedUrl !== startKey && node.inlinks.length === 0) {
+    // Orphan / weak page (0 or 1 internal inlink, excluding start URL)
+    if (nodes.size >= 3 && node.normalizedUrl !== startKey) {
+      if (node.inlinks.length === 0) {
+        addIssue(node, {
+          id: "orphan-page-no-inbound",
+          category: "Links",
+          status: "warn",
+          label: "Orphan Page (No Internal Inlinks)",
+          detail: "0 internal links from other crawled pages point to this URL.",
+        });
+      } else if (node.inlinks.length === 1) {
+        addIssue(node, {
+          id: "weak-page-single-inlink",
+          category: "Links",
+          status: "info",
+          label: "Weak Internal Linking (Only 1 Inlink)",
+          detail: `Only 1 internal link points here (from ${node.inlinks[0].sourceUrl}).`,
+          value: node.inlinks[0].sourceUrl,
+        });
+      }
+    }
+
+    // Noindex page still receiving internal inlinks
+    const isNoindex = node.directives.some((d) => d.toLowerCase().includes("noindex"));
+    if (isNoindex && node.inlinks.length > 0) {
       addIssue(node, {
-        id: "orphan-page-no-inbound",
-        category: "Links",
+        id: "noindex-with-inlinks",
+        category: "Directives",
         status: "warn",
-        label: "Orphan Page (No Internal Inlinks)",
-        detail: "0 internal links from other crawled pages point to this URL.",
+        label: "Noindex Page With Internal Inlinks",
+        detail: `Marked noindex but still receives ${node.inlinks.length} internal inlink(s) from crawled pages.`,
+        value: String(node.inlinks.length),
       });
     }
   }

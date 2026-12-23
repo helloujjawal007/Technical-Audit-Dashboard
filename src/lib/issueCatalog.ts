@@ -914,17 +914,49 @@ export const ISSUE_CATALOG: Record<string, IssueCatalogEntry> = {
   // ========================
   "h1": {
     id: "h1",
-    name: "H1 Heading Issue",
+    name: "Missing H1 Heading",
     category: "H1",
     type: "issue",
     priority: "high",
-    description: "Page is missing an H1 heading or has multiple H1 headings.",
+    description: "Page does not have a primary H1 heading.",
     whyItMatters: "The H1 heading is the main topical signpost for both users and search engines.",
-    howToFix: "Use exactly one descriptive H1 heading per page.",
-    detect: "h1Count !== 1",
+    howToFix: "Add exactly one visible, descriptive H1 heading describing the primary topic of the page.",
+    detect: "h1Count === 0",
     codeSnippet: `<h1>Primary Page Heading</h1>`,
     snippetLanguage: "html",
     docsLink: `${SF_DOCS_BASE}h1/`,
+    difficulty: "Easy (5 mins)",
+    impactBoost: 6,
+  },
+  "h1-missing": {
+    id: "h1-missing",
+    name: "Missing H1 Heading",
+    category: "H1",
+    type: "issue",
+    priority: "high",
+    description: "No <h1> tag was found on this page.",
+    whyItMatters: "Without an H1 heading, users, screen readers, and search crawlers lack a clear main page heading.",
+    howToFix: "Add exactly one visible, descriptive H1 heading describing the primary topic of the page.",
+    detect: "h1Count === 0",
+    codeSnippet: `<h1>Primary Page Heading</h1>`,
+    snippetLanguage: "html",
+    docsLink: `${SF_DOCS_BASE}h1/missing/`,
+    difficulty: "Easy (5 mins)",
+    impactBoost: 6,
+  },
+  "h1-empty": {
+    id: "h1-empty",
+    name: "Empty H1 Heading",
+    category: "H1",
+    type: "issue",
+    priority: "high",
+    description: "An <h1> element exists on this page, but it contains no readable text.",
+    whyItMatters: "Empty H1 tags provide zero topical signal and hurt accessibility for screen reader users.",
+    howToFix: "Add descriptive text inside the <h1> tag, or remove the empty tag and wrap your main headline in <h1>.",
+    detect: "h1Elements > 0 && nonEmptyH1Count === 0",
+    codeSnippet: `<h1>Primary Page Heading</h1>`,
+    snippetLanguage: "html",
+    docsLink: `${SF_DOCS_BASE}h1/missing/`,
     difficulty: "Easy (5 mins)",
     impactBoost: 6,
   },
@@ -1986,4 +2018,39 @@ export function getIssuesByCategory(category: ScreamingFrogCategory): IssueCatal
 
 export function getAllIssueCatalogEntries(): IssueCatalogEntry[] {
   return Object.values(ISSUE_CATALOG);
+}
+
+/**
+ * Normalizes both newly audited and previously cached H1 checks so that:
+ * - Missing H1 / Empty H1 -> Error (`fail`) with clear labels
+ * - Multiple H1 tags -> Warning (`warn`) with id `h1-multiple`
+ */
+export function normalizeH1Check<T extends { id: string; label: string; status: "pass" | "warn" | "fail" | "info"; detail: string }>(
+  check: T
+): T {
+  if (check.status === "pass" || check.status === "info") return check;
+  const d = (check.detail || "").toLowerCase();
+
+  if (check.id === "h1-multiple") {
+    return { ...check, id: "h1-multiple", label: "Multiple H1 Tags", status: "warn" };
+  }
+  if (check.id === "h1-empty") {
+    return { ...check, id: "h1-empty", label: "Empty H1 Heading", status: "fail" };
+  }
+  if (check.id === "h1-missing") {
+    return { ...check, id: "h1-missing", label: "Missing H1 Heading", status: "fail" };
+  }
+  if (check.id === "h1") {
+    if (d.includes("empty h1")) {
+      return { ...check, id: "h1-empty", label: "Empty H1 Heading", status: "fail" };
+    }
+    if (/\b[2-9]\d*\s+h1\s+tags?\b|multiple\s+h1/.test(d)) {
+      return { ...check, id: "h1-multiple", label: "Multiple H1 Tags", status: "warn" };
+    }
+    if (d.includes("no h1") || d.includes("missing")) {
+      return { ...check, id: "h1-missing", label: "Missing H1 Heading", status: "fail" };
+    }
+    return { ...check, id: "h1-missing", label: "Missing H1 Heading", status: "fail" };
+  }
+  return check;
 }

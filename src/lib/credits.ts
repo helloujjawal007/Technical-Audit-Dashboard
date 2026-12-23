@@ -1,5 +1,11 @@
 import { supabase } from "@/lib/supabase";
-import { isSystemAdminUser } from "@/lib/admin";
+import {
+  isSystemAdminUser,
+  getAccountRole,
+  clampLoginRole,
+  getStoredLoginRole,
+  type AppRole,
+} from "@/lib/admin";
 
 export interface CreditLimit {
   label: string;
@@ -8,15 +14,16 @@ export interface CreditLimit {
   windowLabel: string;
 }
 
-export const FREE_TIER_LIMITS: Record<string, CreditLimit> = {
-  single: { label: "Single Page", limit: 20, windowDays: 1, windowLabel: "per day" },
-  multiple: { label: "Multiple Pages", limit: 50, windowDays: 28, windowLabel: "per 28 days" },
-  crawl: { label: "Full Domain Crawl", limit: 100, windowDays: 28, windowLabel: "per 28 days" },
-  staging: { label: "Staging", limit: 50, windowDays: 28, windowLabel: "per 28 days" },
-};
-
+export const USER_DAILY_LIMIT = 50;
+export const ADMIN_DAILY_LIMIT = 200;
+export const SUPER_ADMIN_DAILY_LIMIT = 450;
 export const GUEST_DAILY_LIMIT = 5;
-export const ADMIN_DAILY_LIMIT = 450;
+
+export const ROLE_DAILY_LIMITS: Record<AppRole, CreditLimit> = {
+  user: { label: "User", limit: USER_DAILY_LIMIT, windowDays: 1, windowLabel: "per day" },
+  admin: { label: "Admin", limit: ADMIN_DAILY_LIMIT, windowDays: 1, windowLabel: "per day" },
+  super_admin: { label: "Super Admin", limit: SUPER_ADMIN_DAILY_LIMIT, windowDays: 1, windowLabel: "per day" },
+};
 
 export interface CreditUsage {
   used: number;
@@ -25,26 +32,61 @@ export interface CreditUsage {
   windowDays: number;
   windowLabel: string;
   label: string;
+  role?: AppRole;
 }
+
+function getUtcTodayKey(): string {
+  return new Date().toISOString().split("T")[0];
+}
+
+function getUtcDayStartIso(): string {
+  return `${getUtcTodayKey()}T00:00:00.000Z`;
+}
+
+function getGuestFallbackKey(ipKey: string, dateKey: string): string {
+  return `seo_guest_credits_${ipKey}_${dateKey}`;
+}
+
+function readGuestFallbackCount(ipKey: string, dateKey: string): number {
+  if (typeof window === "undefined") return 0;
+  try {
+    const raw = window.localStorage.getItem(getGuestFallbackKey(ipKey, dateKey));
+    const parsed = raw ? parseInt(raw, 10) : 0;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeGuestFallbackCount(ipKey: string, dateKey: string, count: number): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(getGuestFallbackKey(ipKey, dateKey), String(Math.max(0, count)));
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+}
+
+// Serializes concurrent guest credit writes within the same browser session
+let guestCreditQueue: Promise<void> = Promise.resolve();
 
 export async function getCreditUsage(
   userId: string,
-  auditType: string
+  _auditType?: string,
+  roleOverride?: AppRole | null
 ): Promise<CreditUsage> {
   const { data: sessionData } = await supabase.auth.getSession();
   const sessionUser = sessionData?.session?.user;
-  const isTargetAdmin = isSystemAdminUser(sessionUser || { id: userId });
+  const candidate = sessionUser || { id: userId };
+  const isTargetSuperAdmin = isSystemAdminUser(candidate);
 
-  let isAdmin = isTargetAdmin;
+  const { data: subscription } = await supabase
+    .from("user_subscriptions")
+    .select("tier")
+    .eq("user_id", userId)
+    .maybeSingle();
 
-  if (!isAdmin) {
-    const { data: subscription } = await supabase
-      .from("user_subscriptions")
-      .select("tier")
-      .eq("user_id", userId)
-      .maybeSingle();
-    isAdmin = subscription?.tier === "admin";
-  } else {
+  if (isTargetSuperAdmin && subscription?.tier !== "admin") {
     try {
       await supabase.from("user_subscriptions").upsert({
         user_id: userId,
@@ -53,24 +95,19 @@ export async function getCreditUsage(
     } catch { /* ignore */ }
   }
 
-  const limit = isAdmin
-    ? { label: "Admin", limit: ADMIN_DAILY_LIMIT, windowDays: 1, windowLabel: "per day" }
-    : FREE_TIER_LIMITS[auditType] || FREE_TIER_LIMITS.single;
-  const since = new Date();
-  since.setDate(since.getDate() - limit.windowDays);
-  const sinceIso = since.toISOString();
+  const accountRole = getAccountRole(candidate, subscription?.tier);
+  const requestedRole = roleOverride !== undefined ? roleOverride : getStoredLoginRole();
+  const effectiveRole = clampLoginRole(accountRole, requestedRole);
+  const limit = ROLE_DAILY_LIMITS[effectiveRole];
 
-  let usageQuery = supabase
+  const sinceIso = getUtcDayStartIso();
+
+  // Unified daily pool: every successful audit/tool run inserts 1 row (1 credit), resetting at midnight UTC
+  const { count } = await supabase
     .from("credit_usage")
     .select("*", { count: "exact", head: true })
     .eq("user_id", userId)
     .gte("created_at", sinceIso);
-
-  if (!isAdmin) {
-    usageQuery = usageQuery.eq("audit_type", auditType);
-  }
-
-  const { count } = await usageQuery;
 
   const used = count || 0;
   return {
@@ -80,23 +117,19 @@ export async function getCreditUsage(
     windowDays: limit.windowDays,
     windowLabel: limit.windowLabel,
     label: limit.label,
+    role: effectiveRole,
   };
 }
 
 export async function getAllCreditUsage(
-  userId: string
+  userId: string,
+  roleOverride?: AppRole | null
 ): Promise<Record<string, CreditUsage>> {
-  const firstUsage = await getCreditUsage(userId, "single");
-  if (firstUsage.label === "Admin") {
-    return { admin: firstUsage };
-  }
-
-  const types = ["single", "multiple", "crawl", "staging"];
-  const results = await Promise.all(types.map((t) => getCreditUsage(userId, t)));
-  const map: Record<string, CreditUsage> = {};
-  types.forEach((t, i) => { map[t] = results[i]; });
-  return map;
+  const daily = await getCreditUsage(userId, "daily", roleOverride);
+  return { daily };
 }
+
+export const CREDITS_UPDATED_EVENT = "seo_credits_updated";
 
 export async function recordCreditUsage(
   userId: string,
@@ -107,6 +140,9 @@ export async function recordCreditUsage(
     await supabase
       .from("credit_usage")
       .insert({ user_id: userId, audit_type: auditType, url_count: urlCount });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(CREDITS_UPDATED_EVENT));
+    }
   } catch (err) {
     console.warn("Could not record credit usage:", err);
   }
@@ -118,9 +154,12 @@ export function canStartAudit(
   if (usage.remaining <= 0) {
     return {
       allowed: false,
-      message: usage.label === "Admin"
-        ? `You've used all ${usage.limit} admin audits for today.`
-        : `You've reached your ${usage.label} limit (${usage.limit} ${usage.windowLabel}). Upgrade your plan for more audits.`,
+      message:
+        usage.role === "super_admin"
+          ? `You've used all ${usage.limit} Super Admin credits for today (resets at midnight UTC).`
+          : usage.role === "admin"
+          ? `You've used all ${usage.limit} Admin credits for today (resets at midnight UTC).`
+          : `You've used all ${usage.limit} daily credits. Credits reset at midnight UTC (1 credit per run).`,
     };
   }
   return { allowed: true };
@@ -129,17 +168,22 @@ export function canStartAudit(
 // ===== Guest credit tracking (IP-based, 5/day) =====
 
 export async function getGuestCreditUsage(ipKey: string): Promise<CreditUsage> {
+  const today = getUtcTodayKey();
+  const localUsed = readGuestFallbackCount(ipKey, today);
   try {
-    const today = new Date().toISOString().split("T")[0];
-
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("guest_credits")
       .select("count")
       .eq("ip_address", ipKey)
       .eq("used_date", today)
       .maybeSingle();
 
-    const used = data?.count || 0;
+    if (error) throw error;
+
+    const remoteUsed = data?.count || 0;
+    const used = Math.max(remoteUsed, localUsed);
+    if (used !== localUsed) writeGuestFallbackCount(ipKey, today, used);
+
     return {
       used,
       limit: GUEST_DAILY_LIMIT,
@@ -150,9 +194,9 @@ export async function getGuestCreditUsage(ipKey: string): Promise<CreditUsage> {
     };
   } catch {
     return {
-      used: 0,
+      used: localUsed,
       limit: GUEST_DAILY_LIMIT,
-      remaining: GUEST_DAILY_LIMIT,
+      remaining: Math.max(0, GUEST_DAILY_LIMIT - localUsed),
       windowDays: 1,
       windowLabel: "per day",
       label: "Guest",
@@ -161,30 +205,58 @@ export async function getGuestCreditUsage(ipKey: string): Promise<CreditUsage> {
 }
 
 export async function recordGuestCreditUsage(ipKey: string): Promise<void> {
-  try {
-    const today = new Date().toISOString().split("T")[0];
+  const task = guestCreditQueue.then(async () => {
+    const today = getUtcTodayKey();
+    const nextLocal = readGuestFallbackCount(ipKey, today) + 1;
+    writeGuestFallbackCount(ipKey, today, nextLocal);
 
-    // Try to increment existing record
-    const { data } = await supabase
-      .from("guest_credits")
-      .select("id, count")
-      .eq("ip_address", ipKey)
-      .eq("used_date", today)
-      .maybeSingle();
+    try {
+      const { data, error } = await supabase
+        .from("guest_credits")
+        .select("id, count")
+        .eq("ip_address", ipKey)
+        .eq("used_date", today)
+        .maybeSingle();
 
-    if (data) {
-      await supabase
-        .from("guest_credits")
-        .update({ count: (data.count || 0) + 1 })
-        .eq("id", data.id);
-    } else {
-      await supabase
-        .from("guest_credits")
-        .insert({ ip_address: ipKey, used_date: today, count: 1 });
+      if (error) throw error;
+
+      if (data) {
+        const nextCount = Math.max((data.count || 0) + 1, nextLocal);
+        const { error: updateErr } = await supabase
+          .from("guest_credits")
+          .update({ count: nextCount })
+          .eq("id", data.id);
+        if (!updateErr) writeGuestFallbackCount(ipKey, today, nextCount);
+      } else {
+        const { error: insertErr } = await supabase
+          .from("guest_credits")
+          .insert({ ip_address: ipKey, used_date: today, count: nextLocal });
+
+        // Handle concurrent first-insert race by re-reading and updating
+        if (insertErr) {
+          const { data: existing } = await supabase
+            .from("guest_credits")
+            .select("id, count")
+            .eq("ip_address", ipKey)
+            .eq("used_date", today)
+            .maybeSingle();
+          if (existing) {
+            const nextCount = Math.max((existing.count || 0) + 1, nextLocal);
+            await supabase
+              .from("guest_credits")
+              .update({ count: nextCount })
+              .eq("id", existing.id);
+            writeGuestFallbackCount(ipKey, today, nextCount);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn("Could not sync guest credit usage to server; kept local count:", err);
     }
-  } catch (err) {
-    console.warn("Could not record guest credit usage:", err);
-  }
+  });
+
+  guestCreditQueue = task.catch(() => undefined);
+  await task;
 }
 
 export async function canStartGuestAudit(ipKey: string): Promise<{ allowed: boolean; message?: string }> {
@@ -192,7 +264,7 @@ export async function canStartGuestAudit(ipKey: string): Promise<{ allowed: bool
   if (usage.remaining <= 0) {
     return {
       allowed: false,
-      message: `You've used all ${GUEST_DAILY_LIMIT} guest audits for today. Sign up for a free account to get more credits.`,
+      message: `You've used all ${GUEST_DAILY_LIMIT} guest audits for today (resets at midnight UTC). Sign up for a free account to get more credits.`,
     };
   }
   return { allowed: true };

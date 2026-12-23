@@ -22,12 +22,12 @@ function withBom(csvBody: string): string {
 }
 
 function checkStatus(result: AuditResult, id: string): string {
-  const check = result.checks.find((c) => c.id === id);
+  const check = (result.checks || []).find((c) => c.id === id);
   return check ? check.status : "n/a";
 }
 
 function checkDetail(result: AuditResult, id: string): string {
-  const check = result.checks.find((c) => c.id === id);
+  const check = (result.checks || []).find((c) => c.id === id);
   return check ? check.detail : "";
 }
 
@@ -64,13 +64,21 @@ export function generateCrawlCsv(pages: CrawlPageResult[]): string {
       continue;
     }
 
-    const h2Count = r.headings.filter((h) => h.level === 2).length;
-    const imgsMissingAlt = r.images.filter((i) => !i.alt && i.src).length;
-    const ogCount = [r.socialPreview.ogTitle, r.socialPreview.ogDescription, r.socialPreview.ogImage].filter(Boolean).length;
-    const schemaTypes = [...new Set(r.schema.map((s) => s.type))].join("; ");
-    const primaryKw = r.keywords[0]?.keyword || "";
-    const primaryDensity = r.keywords[0]?.density || 0;
-    const htmlSizeKb = (r.pageSpeed.htmlSizeBytes / 1024).toFixed(1);
+    const headings = r.headings || [];
+    const images = r.images || [];
+    const social = r.socialPreview;
+    const schemas = r.schema || [];
+    const keywords = r.keywords || [];
+    const pageSpeed = r.pageSpeed;
+    const links = r.linkAnalysis;
+
+    const h2Count = headings.filter((h) => h.level === 2).length;
+    const imgsMissingAlt = images.filter((i) => !i.alt && i.src).length;
+    const ogCount = [social?.ogTitle, social?.ogDescription, social?.ogImage].filter(Boolean).length;
+    const schemaTypes = [...new Set(schemas.map((s) => s.type))].join("; ");
+    const primaryKw = keywords[0]?.keyword || "";
+    const primaryDensity = keywords[0]?.density || 0;
+    const htmlSizeKb = ((pageSpeed?.htmlSizeBytes ?? 0) / 1024).toFixed(1);
 
     const noindex = r.noindex;
     const cr = r.contentRecommendations || [];
@@ -87,7 +95,7 @@ export function generateCrawlCsv(pages: CrawlPageResult[]): string {
       ? `${invalidSchemas.length} invalid`
       : (r.schemaValidation || []).length > 0 ? "All valid" : "No schemas";
     const schemaErrors = invalidSchemas.map((s) =>
-      `${s.type}: ${s.errors.join("; ")}`
+      `${s.type}: ${(s.errors || []).join("; ")}`
     ).join(" | ");
     const googlePropNames = (r.googleProperties || []).map((p) => p.property).join("; ");
     const googlePropIds = (r.googleProperties || []).map((p) => `${p.property}: ${p.id || "detected"}`).join("; ");
@@ -102,21 +110,21 @@ export function generateCrawlCsv(pages: CrawlPageResult[]): string {
       csvEscape(checkDetail(r, "h1")),
       csvEscape(h2Count),
       csvEscape(checkDetail(r, "content-length").match(/\d+/)?.[0] || ""),
-      csvEscape(r.images.length),
+      csvEscape(images.length),
       csvEscape(imgsMissingAlt),
       csvEscape(checkDetail(r, "canonical")),
       csvEscape(ogCount),
-      csvEscape(r.socialPreview.twitterCard),
+      csvEscape(social?.twitterCard),
       csvEscape(r.hasTOC ? "Yes" : "No"),
       csvEscape(r.hasFAQ ? "Yes" : "No"),
       csvEscape(r.hasInfographic ? "Yes" : "No"),
       csvEscape(primaryKw),
       csvEscape(primaryDensity),
       csvEscape(schemaTypes),
-      csvEscape(r.linkAnalysis.internal.length),
-      csvEscape(r.linkAnalysis.external.length),
-      csvEscape(r.linkAnalysis.dofollow.length),
-      csvEscape(r.linkAnalysis.nofollow.length),
+      csvEscape(links?.internal?.length ?? 0),
+      csvEscape(links?.external?.length ?? 0),
+      csvEscape(links?.dofollow?.length ?? 0),
+      csvEscape(links?.nofollow?.length ?? 0),
       csvEscape(checkStatus(r, "https")),
       csvEscape(checkDetail(r, "status")),
       csvEscape(checkStatus(r, "viewport")),
@@ -126,11 +134,11 @@ export function generateCrawlCsv(pages: CrawlPageResult[]): string {
       csvEscape(checkDetail(r, "security-headers").match(/\d+\/4/)?.[0] || ""),
       csvEscape(checkStatus(r, "compression")),
       csvEscape(checkDetail(r, "html-lang")),
-      csvEscape(r.pageSpeed.responseTimeMs),
+      csvEscape(pageSpeed?.responseTimeMs ?? 0),
       csvEscape(htmlSizeKb),
-      csvEscape(r.pageSpeed.scripts),
-      csvEscape(r.pageSpeed.stylesheets),
-      csvEscape(r.pageSpeed.resources),
+      csvEscape(pageSpeed?.scripts ?? 0),
+      csvEscape(pageSpeed?.stylesheets ?? 0),
+      csvEscape(pageSpeed?.resources ?? 0),
       csvEscape(checkStatus(r, "favicon")),
       csvEscape(page.error),
       csvEscape(noindex ? (noindex.indexable ? "Indexable" : "Noindex") : ""),
@@ -254,7 +262,7 @@ export function generateSfTabCsv(pages: CrawlPageResult[], categoryFilter?: stri
     if (categoryFilter && categoryFilter !== "Internal" && categoryFilter !== "All" && issues.length === 0) {
       continue;
     }
-    const h1 = r.headings.find((h) => h.level === 1)?.text || "";
+    const h1 = (r.headings || []).find((h) => h.level === 1)?.text || "";
     rows.push([
       p.url,
       sf?.contentType || "text/html",

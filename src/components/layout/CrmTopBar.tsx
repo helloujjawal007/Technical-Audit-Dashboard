@@ -76,16 +76,11 @@ export function CrmTopBar({
           </button>
         )}
 
-        <span className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-          Engine Ready
-        </span>
-
         {activeNav !== "audit" && (
           <button
             type="button"
             onClick={onNewAudit}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-xs transition cursor-pointer active:scale-95"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>New Audit</span>

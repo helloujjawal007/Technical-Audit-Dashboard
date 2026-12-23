@@ -1,9 +1,12 @@
 export const SUPER_ADMIN_EMAILS = [
   "ujjawalkumar5651@gmail.com",
-  "ransh5035@gmail.com",
   "cloudconsultancy.ad@gmail.com",
   "team.onlinedigitalsolution@gmail.com",
   "hello.ujjawal007@gmail.com",
+];
+
+export const ADMIN_EMAILS = [
+  "ransh5035@gmail.com",
 ];
 
 export function isSystemAdminUser(
@@ -47,6 +50,88 @@ export function isSystemAdminUser(
   );
 }
 
+export type AppRole = "user" | "admin" | "super_admin";
+
+export const LOGIN_ROLE_STORAGE_KEY = "seo_pro_selected_login_role";
+
+export const ROLE_LABELS: Record<AppRole, string> = {
+  user: "User",
+  admin: "Admin",
+  super_admin: "Super Admin",
+};
+
+const ROLE_RANK: Record<AppRole, number> = {
+  user: 0,
+  admin: 1,
+  super_admin: 2,
+};
+
+export function getAccountRole(
+  userCandidate?: {
+    email?: string | null;
+    id?: string;
+    user_metadata?: Record<string, unknown>;
+    app_metadata?: Record<string, unknown>;
+  } | null,
+  subscriptionTier?: string | null
+): AppRole {
+  if (!userCandidate) return "user";
+  const email = (
+    userCandidate.email ||
+    (typeof userCandidate.user_metadata?.email === "string" ? userCandidate.user_metadata.email : "") ||
+    ""
+  )
+    .trim()
+    .toLowerCase();
+  const appRole =
+    typeof userCandidate.app_metadata?.role === "string"
+      ? userCandidate.app_metadata.role.trim().toLowerCase()
+      : "";
+  const tier = (subscriptionTier || "").trim().toLowerCase();
+
+  if (
+    isSystemAdminUser(userCandidate) ||
+    appRole === "super_admin" ||
+    appRole === "superadmin" ||
+    tier === "super_admin" ||
+    tier === "superadmin"
+  ) {
+    return "super_admin";
+  }
+
+  if (appRole === "admin" || tier === "admin" || (email && ADMIN_EMAILS.includes(email))) {
+    return "admin";
+  }
+
+  return "user";
+}
+
+/** Ensures a selected login role can never exceed the account's verified role. */
+export function clampLoginRole(
+  accountRole: AppRole,
+  requestedRole?: AppRole | null
+): AppRole {
+  if (!requestedRole || !(requestedRole in ROLE_RANK)) {
+    return accountRole;
+  }
+  return ROLE_RANK[requestedRole] <= ROLE_RANK[accountRole]
+    ? requestedRole
+    : accountRole;
+}
+
+export function getStoredLoginRole(): AppRole | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const val = sessionStorage.getItem(LOGIN_ROLE_STORAGE_KEY);
+    if (val === "user" || val === "admin" || val === "super_admin") {
+      return val;
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
 export function isSuperAdminUser(
   userCandidate?: {
     email?: string | null;
@@ -56,17 +141,14 @@ export function isSuperAdminUser(
   } | null
 ): boolean {
   if (!userCandidate) return false;
-  const role = (
-    (userCandidate.user_metadata?.role as string) ||
-    (userCandidate.app_metadata?.role as string) ||
-    ""
-  ).toLowerCase();
+  const appRole =
+    typeof userCandidate.app_metadata?.role === "string"
+      ? userCandidate.app_metadata.role.trim().toLowerCase()
+      : "";
 
-  if (role === "super_admin" || role === "superadmin") {
+  if (appRole === "super_admin" || appRole === "superadmin") {
     return true;
   }
 
   return isSystemAdminUser(userCandidate);
 }
-
-

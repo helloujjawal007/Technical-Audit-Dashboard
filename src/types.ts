@@ -242,6 +242,7 @@ export interface SfPageData {
   customExtractions: { name: string; values: string[] }[];
   customSearchMatches: { name: string; mode: "contains" | "does-not-contain"; matched: boolean; occurrences: number }[];
   sfIssues: SfIssueItem[];
+  ctaLabels?: string[];
   inlinkSources?: { sourceUrl: string; anchorText: string; rel: string }[];
   linksTruncated?: boolean;
 }

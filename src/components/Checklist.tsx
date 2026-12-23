@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { CATEGORY_LABELS, CATEGORY_ORDER, STATUS_META, type CheckCategory, type CheckResult } from "@/types";
 import { CopyButton } from "@/components/CopyButton";
+import { normalizeH1Check } from "@/lib/issueCatalog";
 
 const STATUS_ICONS = {
   pass: CheckCircle2,
@@ -72,7 +73,7 @@ export function Checklist({ checks, auditId }: ChecklistProps) {
     });
   };
 
-  const safeChecks = useMemo(() => checks || [], [checks]);
+  const safeChecks = useMemo(() => (checks || []).map((c) => normalizeH1Check(c)), [checks]);
 
   const actionableChecks = useMemo(() => {
     return safeChecks.filter((c) => c.status === "fail" || c.status === "warn");

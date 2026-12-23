@@ -1,4 +1,4 @@
-import { ShieldCheck, Gauge, Boxes, ArrowRight, Zap, Search } from "lucide-react";
+import { Bug, BarChart3, Flame, ArrowRight, Search } from "lucide-react";
 
 interface ReadyHeroStateProps {
   onSelectSample: (url: string) => void;
@@ -11,54 +11,57 @@ const SAMPLE_URLS = [
   { label: "Tailwind CSS", url: "https://tailwindcss.com" },
 ];
 
-const FEATURES = [
+const SUITES = [
   {
-    icon: ShieldCheck,
-    title: "Technical & On-Page SEO",
-    description: "Evaluates robots.txt, sitemaps, canonical tags, HTTPS, and metadata against Google guidelines.",
-    color: "text-teal-600 bg-teal-50 border-teal-200/60",
+    icon: Bug,
+    title: "Screaming Frog View",
+    description:
+      "Desktop spider layout with left filter tree, sortable URL spreadsheet, column picker, status codes, and bottom inspector.",
+    accent: "bg-emerald-700 text-white",
+    border: "border-emerald-200/80 hover:border-emerald-400",
+    labelClass: "text-emerald-700",
+    tag: "Crawl Grid",
   },
   {
-    icon: Gauge,
-    title: "Core Web Vitals & Speed",
-    description: "Profiles response latency, page size, script payload, and mobile readiness metrics.",
-    color: "text-blue-600 bg-blue-50 border-blue-200/60",
+    icon: BarChart3,
+    title: "Ahrefs View",
+    description:
+      "Health Score ring, indexability bar, Error/Warning/Notice breakdown, Top Issues bars, and searchable Page Explorer.",
+    accent: "bg-blue-700 text-white",
+    border: "border-blue-200/80 hover:border-blue-400",
+    labelClass: "text-blue-700",
+    tag: "Site Audit",
   },
   {
-    icon: Boxes,
-    title: "Schema & Structured Data",
-    description: "Validates JSON-LD, Microdata, Breadcrumbs, FAQs, and Open Graph social tags.",
-    color: "text-violet-600 bg-violet-50 border-violet-200/60",
-  },
-  {
-    icon: Zap,
-    title: "AI Issue Prioritization",
-    description: "Generates actionable fixes with recommended meta titles, descriptions, and link remediations.",
-    color: "text-amber-600 bg-amber-50 border-amber-200/60",
+    icon: Flame,
+    title: "Semrush View",
+    description:
+      "Executive Site Health overview, thematic report pillars, prioritized issue remediation guide, and client-ready exports.",
+    accent: "bg-orange-600 text-white",
+    border: "border-orange-200/80 hover:border-orange-400",
+    labelClass: "text-orange-600",
+    tag: "Thematic Suite",
   },
 ];
 
 export function ReadyHeroState({ onSelectSample }: ReadyHeroStateProps) {
   return (
-    <div className="py-12 px-4 sm:px-6 text-center max-w-4xl mx-auto space-y-10 animate-fade-in select-none">
-      {/* Hero Badge & Heading */}
-      <div className="space-y-4">
-        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-gradient-to-r from-teal-500/10 via-emerald-500/10 to-teal-500/10 border border-teal-300/40 text-teal-800 text-xs font-bold shadow-xs">
-          <Zap className="w-3.5 h-3.5 text-teal-600" />
-          <span>Next-Generation Technical SEO Suite</span>
-        </div>
+    <div className="py-10 px-4 sm:px-6 text-center max-w-5xl mx-auto space-y-8 animate-fade-in">
+      <div className="space-y-3">
+        <p className="text-xs font-semibold text-slate-500">
+          Three industry-standard audit interfaces in one dashboard
+        </p>
 
-        <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-slate-800">
+        <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
           Ready to Audit Your Website
         </h2>
 
-        <p className="text-sm sm:text-base text-slate-500 max-w-xl mx-auto leading-relaxed">
-          Enter any URL above to run a 90+ point automated SEO inspection. Results include complete issue diagnoses and copy-paste recommendations.
+        <p className="text-sm text-slate-600 max-w-xl mx-auto leading-relaxed">
+          Enter any URL above. After your crawl completes, switch freely between Screaming Frog, Ahrefs, and Semrush layouts using the same live audit data.
         </p>
 
-        {/* Quick Sample Links */}
         <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
-          <span className="text-xs font-semibold text-slate-400 mr-1 flex items-center gap-1">
+          <span className="text-xs font-medium text-slate-400 mr-1 inline-flex items-center gap-1">
             <Search className="w-3.5 h-3.5" /> Try a sample:
           </span>
           {SAMPLE_URLS.map((sample) => (
@@ -66,7 +69,7 @@ export function ReadyHeroState({ onSelectSample }: ReadyHeroStateProps) {
               key={sample.url}
               type="button"
               onClick={() => onSelectSample(sample.url)}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-semibold bg-white border border-slate-200/90 text-slate-700 hover:text-teal-700 hover:border-teal-300 hover:bg-teal-50/50 transition-all shadow-2xs hover:shadow-xs active:scale-95 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:text-slate-900 hover:border-slate-400 transition-colors cursor-pointer"
             >
               <span>{sample.label}</span>
               <ArrowRight className="w-3 h-3 text-slate-400" />
@@ -75,22 +78,24 @@ export function ReadyHeroState({ onSelectSample }: ReadyHeroStateProps) {
         </div>
       </div>
 
-      {/* Feature Value Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-left">
-        {FEATURES.map((feat) => {
-          const Icon = feat.icon;
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-left">
+        {SUITES.map((suite) => {
+          const Icon = suite.icon;
           return (
             <div
-              key={feat.title}
-              className="p-5 rounded-2xl bg-white border border-slate-200/80 shadow-xs hover:shadow-md hover:-translate-y-1 transition-all duration-300 group"
+              key={suite.title}
+              className={`p-5 rounded-xl bg-white border transition-colors ${suite.border}`}
             >
-              <div
-                className={`w-10 h-10 rounded-xl flex items-center justify-center mb-3.5 border transition-all group-hover:scale-110 ${feat.color}`}
-              >
-                <Icon className="w-5 h-5" />
+              <div className="flex items-center gap-3 mb-3">
+                <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${suite.accent}`}>
+                  <Icon className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className={`text-xs font-semibold ${suite.labelClass}`}>{suite.tag}</div>
+                  <h3 className="text-sm font-bold text-slate-900">{suite.title}</h3>
+                </div>
               </div>
-              <h3 className="text-sm font-bold text-slate-800 mb-1.5">{feat.title}</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">{feat.description}</p>
+              <p className="text-xs text-slate-600 leading-relaxed">{suite.description}</p>
             </div>
           );
         })}
@@ -98,4 +103,3 @@ export function ReadyHeroState({ onSelectSample }: ReadyHeroStateProps) {
     </div>
   );
 }
-

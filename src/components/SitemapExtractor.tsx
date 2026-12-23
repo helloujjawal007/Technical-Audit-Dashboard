@@ -25,6 +25,8 @@ interface SitemapExtractorProps {
   onSendToBatchAudit?: (urls: string[]) => void;
   onExtractMetaForUrls?: (urls: string[]) => void;
   onAuditSinglePage?: (url: string) => void;
+  onCheckCredit?: () => Promise<{ allowed: boolean; message?: string }>;
+  onConsumeCredit?: () => Promise<{ allowed: boolean; message?: string }>;
   initialUrl?: string;
   onClose?: () => void;
   isInline?: boolean;
@@ -34,6 +36,8 @@ export function SitemapExtractor({
   onSendToBatchAudit,
   onExtractMetaForUrls,
   onAuditSinglePage,
+  onCheckCredit,
+  onConsumeCredit,
   initialUrl = "",
   onClose,
   isInline = true,
@@ -78,6 +82,14 @@ export function SitemapExtractor({
 
     setLoading(true);
     try {
+      if (onCheckCredit) {
+        const creditCheck = await onCheckCredit();
+        if (!creditCheck.allowed) {
+          setError(creditCheck.message || "Credit limit reached.");
+          return;
+        }
+      }
+
       const res = await extractSitemapApi(
         inputMode === "url"
           ? { sitemapUrl: cleanUrl }
@@ -92,6 +104,7 @@ export function SitemapExtractor({
       setSelectedUrls(new Set(res.urlStrings));
       setSourceFilter("all");
       setCurrentPage(1);
+      if (onConsumeCredit) await onConsumeCredit();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Error extracting sitemap.";
       setError(msg);

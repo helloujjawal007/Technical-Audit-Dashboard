@@ -240,18 +240,23 @@ export function AccountModal({
               </div>
 
               <div className="flex flex-col items-end gap-1">
-                {isAdmin ? (
+                {tier === "super_admin" ? (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-gradient-to-r from-amber-500/15 to-orange-500/15 text-amber-800 border border-amber-300/70 shadow-xs">
                     <ShieldCheck className="w-3 h-3 text-amber-600" />
-                    <span>Super Admin</span>
+                    <span>Super Admin Tier</span>
+                  </span>
+                ) : tier === "admin" || isAdmin ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-300/70 shadow-xs">
+                    <ShieldCheck className="w-3 h-3 text-indigo-600" />
+                    <span>Admin Tier</span>
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700">
-                    Standard User
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200/70">
+                    User Tier
                   </span>
                 )}
                 <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                  Tier: <strong className="text-teal-700 font-bold">{tier}</strong>
+                  Tier: <strong className="text-teal-700 font-bold">{tier.replace("_", " ")}</strong>
                 </span>
               </div>
             </div>

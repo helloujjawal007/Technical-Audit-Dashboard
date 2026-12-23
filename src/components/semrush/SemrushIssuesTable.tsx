@@ -14,10 +14,13 @@ import {
   Copy,
   Check,
   ExternalLink,
+  FolderArchive,
 } from "lucide-react";
 import type { AuditResult, CheckResult } from "@/types";
 import { getIssueGuidance, type SemrushBottleneck } from "./semrushTypes";
 import { csvEscape, downloadCsv, generateSingleIssueUrlsCsv, downloadMultiTabWorkbook, buildIssueCsvFilename, type WorkbookSheet } from "@/lib/csv";
+import { exportSemrushZip } from "@/lib/suiteExports";
+import { normalizeH1Check } from "@/lib/issueCatalog";
 
 function extractAffectedUrlsForCheck(check: CheckResult, result: AuditResult, pageUrl: string): string[] {
   const urls = new Set<string>();
@@ -110,9 +113,20 @@ export function SemrushIssuesTable({
   const [severityFilter, setSeverityFilter] = useState<"all" | "errors" | "warnings" | "notices">("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [expandedIssueId, setExpandedIssueId] = useState<string | null>(null);
+  const [expandedIssueIds, setExpandedIssueIds] = useState<Set<string>>(() => new Set());
+  const [expandAllIssues, setExpandAllIssues] = useState(false);
   const [copiedIssueId, setCopiedIssueId] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+
+  const toggleIssueExpanded = (id: string) => {
+    setExpandAllIssues(false);
+    setExpandedIssueIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   // Filter issues into actionable items (errors, warnings, notices)
   const allIssues = useMemo(() => {
@@ -120,7 +134,8 @@ export function SemrushIssuesTable({
     return checks
       .filter((c) => c.status === "fail" || c.status === "warn" || c.status === "info")
       .map((rawCheck) => {
-        const check = { ...rawCheck, label: getGranularLabel(rawCheck) };
+        const normalized = normalizeH1Check(rawCheck);
+        const check = { ...normalized, label: getGranularLabel(normalized) };
         const guidance = getIssueGuidance(check);
         const severity: "error" | "warning" | "notice" =
           check.status === "fail"
@@ -294,7 +309,25 @@ export function SemrushIssuesTable({
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {filteredIssues.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (expandAllIssues) {
+                    setExpandAllIssues(false);
+                    setExpandedIssueIds(new Set());
+                  } else {
+                    setExpandAllIssues(true);
+                    setExpandedIssueIds(new Set(filteredIssues.map((i) => i.check.id)));
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-orange-700 font-bold text-xs shadow-xs transition cursor-pointer"
+              >
+                <span>{expandAllIssues ? "Collapse all URLs" : "Expand all URLs"}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleExportCsv}
@@ -303,6 +336,22 @@ export function SemrushIssuesTable({
             >
               <Download className="w-3.5 h-3.5 text-slate-500" />
               <span>Export Issues CSV</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                exportSemrushZip(
+                  [{ url: result.url || url, status: "completed", result, error: null }],
+                  result.url || url
+                )
+              }
+              disabled={filteredIssues.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs shadow-xs transition disabled:opacity-50 cursor-pointer"
+              title="Download all Semrush reports and per-issue affected URL CSVs in one ZIP"
+            >
+              <FolderArchive className="w-3.5 h-3.5" />
+              <span>Export All ZIP</span>
             </button>
 
             <button
@@ -382,16 +431,16 @@ export function SemrushIssuesTable({
                 {filteredIssues.map((item) => {
                   const { check, guidance, severity, affectedUrls } = item;
                   const isResolved = resolvedIds?.has(check.id);
-                  const isExpanded = expandedIssueId === check.id;
+                  const isExpanded = expandAllIssues || expandedIssueIds.has(check.id);
                   const isAllCopied = copiedIssueId === check.id;
 
                   return (
                     <Fragment key={check.id}>
                       <tr
-                        onClick={() => setExpandedIssueId(isExpanded ? null : check.id)}
+                        onClick={() => toggleIssueExpanded(check.id)}
                         className={`hover:bg-slate-50/80 transition-colors cursor-pointer ${
                           isResolved ? "bg-emerald-50/30 text-slate-400" : ""
-                        } ${isExpanded ? "bg-indigo-50/40" : ""}`}
+                        } ${isExpanded ? "bg-orange-50/40" : ""}`}
                       >
                         {/* Issue name & detail */}
                         <td className="py-3 px-4 min-w-[280px]">
@@ -511,6 +560,36 @@ export function SemrushIssuesTable({
                           </div>
                         </td>
                       </tr>
+
+                      {!isExpanded && affectedUrls.length > 0 && (
+                        <tr className="bg-slate-50/40">
+                          <td colSpan={5} className="px-10 py-2 text-[11px]">
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                              <span className="font-semibold text-slate-500">Affected URLs:</span>
+                              {affectedUrls.slice(0, 3).map((affectedUrl) => (
+                                <a
+                                  key={affectedUrl}
+                                  href={affectedUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="font-mono text-orange-700 hover:underline truncate max-w-[260px]"
+                                >
+                                  {affectedUrl}
+                                </a>
+                              ))}
+                              {affectedUrls.length > 3 && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleIssueExpanded(check.id)}
+                                  className="font-semibold text-slate-600 hover:text-orange-700 cursor-pointer"
+                                >
+                                  +{affectedUrls.length - 3} more
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
 
                       {isExpanded && (
                         <tr className="bg-slate-50/90">

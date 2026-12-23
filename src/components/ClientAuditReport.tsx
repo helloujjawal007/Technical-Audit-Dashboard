@@ -241,7 +241,13 @@ export function ClientAuditReport({
       if (!response.ok || !data?.downloadUrl) {
         throw new Error(data?.error || `PDF export failed (${response.status})`);
       }
-      window.open(data.downloadUrl, "_blank", "noopener,noreferrer");
+      const link = document.createElement("a");
+      link.href = data.downloadUrl;
+      link.download = `${(report.domain || "audit-report").replace(/[^a-zA-Z0-9.-]/g, "-")}.pdf`;
+      link.rel = "noopener noreferrer";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
     } catch (err) {
       setPdfError(err instanceof Error ? err.message : "Failed to generate client PDF report.");
     } finally {

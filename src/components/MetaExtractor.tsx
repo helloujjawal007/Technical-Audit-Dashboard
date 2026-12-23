@@ -20,9 +20,11 @@ import type { MetaExtractionEntry, MetaExtractionResult } from "@/types";
 interface MetaExtractorProps {
   initialUrls?: string;
   onAuditSinglePage?: (url: string) => void;
+  onCheckCredit?: () => Promise<{ allowed: boolean; message?: string }>;
+  onConsumeCredit?: () => Promise<{ allowed: boolean; message?: string }>;
 }
 
-export function MetaExtractor({ initialUrls = "", onAuditSinglePage }: MetaExtractorProps) {
+export function MetaExtractor({ initialUrls = "", onAuditSinglePage, onCheckCredit, onConsumeCredit }: MetaExtractorProps) {
   const [urlsInput, setUrlsInput] = useState(initialUrls);
   const [loading, setLoading] = useState(false);
   const [progressText, setProgressText] = useState("");
@@ -71,6 +73,14 @@ export function MetaExtractor({ initialUrls = "", onAuditSinglePage }: MetaExtra
     setProgressText("");
 
     try {
+      if (onCheckCredit) {
+        const creditCheck = await onCheckCredit();
+        if (!creditCheck.allowed) {
+          setError(creditCheck.message || "Credit limit reached.");
+          return;
+        }
+      }
+
       const CHUNK_SIZE = 30;
       const mergedEntries: MetaExtractionEntry[] = [];
       let totalDurationMs = 0;
@@ -135,6 +145,9 @@ export function MetaExtractor({ initialUrls = "", onAuditSinglePage }: MetaExtra
       if (stopRef.current) {
         allWarnings.push(`Extraction stopped by user at ${mergedEntries.length} of ${parsedUrls.length} URLs.`);
         setResult((prev) => (prev ? { ...prev, warnings: [...allWarnings] } : prev));
+      }
+      if (mergedEntries.length > 0 && onConsumeCredit) {
+        await onConsumeCredit();
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to extract Title, Description & H1.");

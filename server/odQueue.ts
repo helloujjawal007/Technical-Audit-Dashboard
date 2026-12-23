@@ -656,11 +656,8 @@ async function executeOdJob(job: OdJob): Promise<void> {
 
       job.pdfPath = pdfRes.absolutePath;
       job.pdfName = pdfRes.filename;
-
-      if (fs.existsSync(pdfRes.absolutePath)) {
-        const pdfBuffer = fs.readFileSync(pdfRes.absolutePath);
-        job.pdfBase64 = pdfBuffer.toString("base64");
-      }
+      // Avoid pinning base64 PDFs in memory; callback delivery lazily reads pdfPath from disk
+      job.pdfBase64 = undefined;
     } catch (pdfErr) {
       console.error(`[OD Queue ${job.id}] PDF generation error:`, pdfErr);
       job.error = `PDF generation failed: ${pdfErr instanceof Error ? pdfErr.message : "Unknown error"}`;
@@ -747,8 +744,17 @@ export async function dispatchOdCallback(job: OdJob): Promise<boolean> {
     fullAudit: job.fullAudit || null,
     pagesAudited: job.fullAudit?.pagesAudited ?? job.takeaways?.pagesAudited ?? 0,
     findings: formattedFindings,
-    pdf: job.pdfBase64 || null,
-    pdfBase64: job.pdfBase64 || null,
+    ...(() => {
+      let pdfBase64: string | null = job.pdfBase64 || null;
+      if (!pdfBase64 && job.pdfPath && !job.pdfDeleted && fs.existsSync(job.pdfPath)) {
+        try {
+          pdfBase64 = fs.readFileSync(job.pdfPath).toString("base64");
+        } catch {
+          pdfBase64 = null;
+        }
+      }
+      return { pdf: pdfBase64, pdfBase64 };
+    })(),
     pdfPath: job.pdfPath || null,
     pdfName: job.pdfName || null,
     error: job.error || null,

@@ -3,6 +3,7 @@ import { X, Clock, Trash2, ChevronRight, Loader2, Globe, List, FileSearch, Flask
 import { supabase, HISTORY_SUMMARY_COLUMNS } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import { scoreColor, type AuditRow } from "@/types";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 
 interface AllHistoryModalProps {
   open: boolean;
@@ -73,6 +74,10 @@ export function AllHistoryModal({ open, onClose, onSelect, onDelete, onDeleteMan
   const [activeTab, setActiveTab] = useState<string>("crawl");
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
+  const [confirmState, setConfirmState] = useState<{
+    message: string;
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
 
   const toggleChecked = (id: string) => {
     setCheckedIds((prev) => {
@@ -83,20 +88,25 @@ export function AllHistoryModal({ open, onClose, onSelect, onDelete, onDeleteMan
     });
   };
 
-  const handleBulkDelete = async () => {
+  const handleBulkDelete = () => {
     const ids = Array.from(checkedIds);
     if (ids.length === 0) return;
-    if (!window.confirm(`Permanently delete ${ids.length} selected audit(s)? This cannot be undone.`)) return;
-    setDeleting(true);
-    try {
-      if (onDeleteMany) await onDeleteMany(ids);
-      else for (const id of ids) onDelete(id);
-      const idSet = new Set(ids);
-      setAllAudits((prev) => prev.filter((item) => !idSet.has(item.id)));
-      setCheckedIds(new Set());
-    } finally {
-      setDeleting(false);
-    }
+    setConfirmState({
+      message: `Permanently delete ${ids.length} selected audit(s)? This cannot be undone.`,
+      onConfirm: async () => {
+        setDeleting(true);
+        try {
+          if (onDeleteMany) await onDeleteMany(ids);
+          else for (const id of ids) onDelete(id);
+          const idSet = new Set(ids);
+          setAllAudits((prev) => prev.filter((item) => !idSet.has(item.id)));
+          setCheckedIds(new Set());
+        } finally {
+          setDeleting(false);
+          setConfirmState(null);
+        }
+      },
+    });
   };
 
   useEffect(() => {
@@ -284,7 +294,22 @@ export function AllHistoryModal({ open, onClose, onSelect, onDelete, onDeleteMan
                                 </div>
                                 <span className="text-xs text-slate-400 flex-shrink-0 hidden sm:block">{formatDateTime(audit.created_at)}</span>
                                 <button
-                                  onClick={(event) => { event.stopPropagation(); onDelete(audit.id); setAllAudits((current) => current.filter((item) => item.id !== audit.id)); }}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    setConfirmState({
+                                      message: `Permanently delete audit for ${shortUrl(audit.url)}?`,
+                                      onConfirm: async () => {
+                                        setDeleting(true);
+                                        try {
+                                          await onDelete(audit.id);
+                                          setAllAudits((current) => current.filter((item) => item.id !== audit.id));
+                                        } finally {
+                                          setDeleting(false);
+                                          setConfirmState(null);
+                                        }
+                                      },
+                                    });
+                                  }}
                                   className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 transition-all flex-shrink-0"
                                   aria-label="Delete audit"
                                 >
@@ -339,7 +364,22 @@ export function AllHistoryModal({ open, onClose, onSelect, onDelete, onDeleteMan
                           </div>
                           <span className="text-xs text-slate-400 flex-shrink-0 hidden sm:block">{formatDateTime(audit.created_at)}</span>
                           <button
-                            onClick={(event) => { event.stopPropagation(); onDelete(audit.id); setAllAudits((current) => current.filter((item) => item.id !== audit.id)); }}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setConfirmState({
+                                message: `Permanently delete audit for ${shortUrl(audit.url)}?`,
+                                onConfirm: async () => {
+                                  setDeleting(true);
+                                  try {
+                                    await onDelete(audit.id);
+                                    setAllAudits((current) => current.filter((item) => item.id !== audit.id));
+                                  } finally {
+                                    setDeleting(false);
+                                    setConfirmState(null);
+                                  }
+                                },
+                              });
+                            }}
                             className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 transition-all flex-shrink-0"
                             aria-label="Delete audit"
                           >
@@ -356,6 +396,16 @@ export function AllHistoryModal({ open, onClose, onSelect, onDelete, onDeleteMan
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        message={confirmState?.message || ""}
+        busy={deleting}
+        onConfirm={() => confirmState?.onConfirm()}
+        onCancel={() => {
+          if (!deleting) setConfirmState(null);
+        }}
+      />
     </div>
   );
 }
