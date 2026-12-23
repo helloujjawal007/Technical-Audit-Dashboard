@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, lazy, Suspense } from "react";
-import { AlertCircle, Loader2, History, Ghost, BarChart3, ArrowLeft, CheckCircle2, FileCode2, ArrowRightLeft, FileText } from "lucide-react";
+import { AlertCircle, Loader2, History, Ghost, BarChart3, ArrowLeft, CheckCircle2, ArrowRight } from "lucide-react";
 import { supabase, HISTORY_SUMMARY_COLUMNS } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import { isSuperAdminUser } from "@/lib/admin";
@@ -8,11 +8,13 @@ import { AuditForm } from "@/components/AuditForm";
 import { SitemapExtractor } from "@/components/SitemapExtractor";
 import { RedirectExtractor } from "@/components/RedirectExtractor";
 import { MetaExtractor } from "@/components/MetaExtractor";
-import { HistoryList } from "@/components/HistoryList";
+import { AuditHistoryView } from "@/components/AuditHistoryView";
 import { ResultsView } from "@/components/ResultsView";
 import { CrawlResultsView } from "@/components/CrawlResultsView";
 import { CreditDisplay } from "@/components/CreditDisplay";
-import { NavBar, type NavPage } from "@/components/NavBar";
+import { CrmSidebar } from "@/components/layout/CrmSidebar";
+import { CrmTopBar } from "@/components/layout/CrmTopBar";
+import { type NavPage, getNavItem } from "@/config/navigation";
 import { ModernScanningState } from "@/components/ModernScanningState";
 import { ReadyHeroState } from "@/components/ReadyHeroState";
 import {
@@ -22,12 +24,11 @@ import {
   type StealthJob,
 } from "@/lib/stealthQueue";
 import { getCreditUsage, getAllCreditUsage, recordCreditUsage, canStartAudit, getGuestCreditUsage, recordGuestCreditUsage, canStartGuestAudit } from "@/lib/credits";
-import type { AuditResult, AuditRow, AuditMode, AuditDepth, CrawlPageResult, CustomExtractionFields } from "@/types";
+import { scoreColor, type AuditResult, type AuditRow, type AuditMode, type AuditDepth, type CrawlPageResult, type CustomExtractionFields } from "@/types";
 
 // Code-split heavy modals and secondary views for optimal initial bundle & load time
 const AuthPage = lazy(() => import("@/components/AuthPage").then((m) => ({ default: m.AuthPage })));
 const SiteDashboardView = lazy(() => import("@/components/SiteDashboardView").then((m) => ({ default: m.SiteDashboardView })));
-const AllHistoryModal = lazy(() => import("@/components/AllHistoryModal").then((m) => ({ default: m.AllHistoryModal })));
 const StealthQueueModal = lazy(() => import("@/components/StealthQueueModal").then((m) => ({ default: m.StealthQueueModal })));
 const AccountModal = lazy(() => import("@/components/AccountModal").then((m) => ({ default: m.AccountModal })));
 const OdJobsView = lazy(() => import("@/components/OdJobsView").then((m) => ({ default: m.OdJobsView })));
@@ -70,13 +71,18 @@ function App() {
   const isAdmin = isSuperAdmin;
 
   const [activeNav, setActiveNav] = useState<NavPage>("audit");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Guard: Audit Studio is visible to any user, but other pages (Site Dashboard, OD Queue) are visible to Super Admin only.
+  // Guard: Admin-only pages redirect to Audit Studio for non-admins; History redirects to Audit Studio for guests.
   useEffect(() => {
-    if (!isAdmin && activeNav !== "audit") {
+    const navMeta = getNavItem(activeNav);
+    if (navMeta.adminOnly && !isAdmin) {
+      setActiveNav("audit");
+    } else if (navMeta.hideForGuest && !user && guest) {
       setActiveNav("audit");
     }
-  }, [isAdmin, activeNav]);
+  }, [isAdmin, activeNav, user, guest]);
   const [audits, setAudits] = useState<AuditRow[]>([]);
   const [selected, setSelected] = useState<AuditRow | null>(null);
   const [result, setResult] = useState<AuditResult | null>(null);
@@ -94,9 +100,7 @@ function App() {
   const pauseRef = useRef(false);
   const cancelRef = useRef(false);
   const [view, setView] = useState<"single" | "crawl">("single");
-  const [historyTab, setHistoryTab] = useState<string>("single");
 
-  const [showAllHistory, setShowAllHistory] = useState(false);
   const [showAccountModal, setShowAccountModal] = useState(false);
   const [initialPromptSetPassword, setInitialPromptSetPassword] = useState(false);
   const [creditError, setCreditError] = useState<string | null>(null);
@@ -118,8 +122,7 @@ function App() {
   const [odActiveCount, setOdActiveCount] = useState(0);
   const [crawlTotalDiscovered, setCrawlTotalDiscovered] = useState<number | null>(null);
 
-  // Dashboard tool tab & sitemap integration
-  const [dashboardToolTab, setDashboardToolTab] = useState<"audit" | "sitemap" | "redirects" | "meta">("audit");
+  // Cross-tool pending URLs
   const [pendingBatchUrls, setPendingBatchUrls] = useState<string>("");
   const [pendingMetaUrls, setPendingMetaUrls] = useState<string>("");
   const resultsSectionRef = useRef<HTMLElement | null>(null);
@@ -300,12 +303,10 @@ function App() {
     try {
       if (mode === "multiple" || mode === "staging") {
         setView("crawl");
-        setHistoryTab(mode);
         await handleMultipleAudit(input, mode, depth);
         if (user) await fetchAudits();
       } else if (mode === "single") {
         setView("single");
-        setHistoryTab("single");
         const normalized = normalizeUrl(input);
 
         let auditId: string | undefined;
@@ -355,7 +356,6 @@ function App() {
       } else {
         // Full crawl mode across all pages
         setView("crawl");
-        setHistoryTab("crawl");
         await handleCrawlAudit(normalizeUrl(input), "crawl", depth);
         if (user) {
           await fetchAudits();
@@ -923,263 +923,248 @@ function App() {
   const isGuest = Boolean(!user && guest);
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
-      <NavBar
+    <div className="min-h-screen bg-slate-50 flex font-sans">
+      <CrmSidebar
+        activeNav={activeNav}
+        onNavChange={setActiveNav}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
         userName={userName}
         userEmail={user?.email || null}
         isGuest={isGuest}
         isAdmin={isAdmin}
         guestCredits={guestCredits}
-        activeNav={activeNav}
-        onNavChange={setActiveNav}
+        auditCount={audits.length}
+        odActiveCount={odActiveCount}
+        stealthActiveCount={stealthActiveCount}
         onOpenAccount={() => {
           setInitialPromptSetPassword(false);
           setShowAccountModal(true);
         }}
-        onOpenHistory={() => setShowAllHistory(true)}
         onOpenStealthQueue={() => setStealthQueueOpen(true)}
-        stealthActiveCount={stealthActiveCount}
-        odActiveCount={odActiveCount}
         onSignOut={signOut}
         onExitGuest={exitGuest}
       />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
-        {emailVerifiedWelcome && (
-          <div className="flex items-center justify-between p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-semibold shadow-xs animate-fade-in">
-            <div className="flex items-center gap-2.5">
-              <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" />
-              <span>Your email address has been verified successfully! Welcome to SEO Audit Pro.</span>
+      <div className="flex-1 min-w-0 flex flex-col">
+        <CrmTopBar
+          activeNav={activeNav}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          onNewAudit={() => setActiveNav("audit")}
+          isAdmin={isAdmin}
+          odActiveCount={odActiveCount}
+          stealthActiveCount={stealthActiveCount}
+          onOpenOdJobs={() => setActiveNav("od-jobs")}
+          onOpenStealthQueue={() => setStealthQueueOpen(true)}
+        />
+
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+          {emailVerifiedWelcome && (
+            <div className="flex items-center justify-between p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-semibold shadow-xs animate-fade-in">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" />
+                <span>Your email address has been verified successfully! Welcome to SEO Audit Pro.</span>
+              </div>
+              <button
+                type="button"
+                onClick={clearEmailVerifiedWelcome}
+                className="text-xs font-bold text-emerald-700 hover:text-emerald-900 ml-4 px-2.5 py-1 rounded-lg hover:bg-emerald-100/60 transition cursor-pointer"
+              >
+                Dismiss
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={clearEmailVerifiedWelcome}
-              className="text-xs font-bold text-emerald-700 hover:text-emerald-900 ml-4 px-2.5 py-1 rounded-lg hover:bg-emerald-100/60 transition cursor-pointer"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
+          )}
 
-        {passwordResetSuccess && (
-          <div className="flex items-center justify-between p-4 rounded-2xl bg-teal-50 border border-teal-200 text-teal-900 text-xs sm:text-sm font-semibold shadow-xs animate-fade-in">
-            <div className="flex items-center gap-2.5">
-              <CheckCircle2 className="w-5 h-5 text-teal-600 flex-shrink-0" />
-              <span>Your password has been updated successfully! Welcome back to SEO Audit Pro.</span>
+          {passwordResetSuccess && (
+            <div className="flex items-center justify-between p-4 rounded-2xl bg-teal-50 border border-teal-200 text-teal-900 text-xs sm:text-sm font-semibold shadow-xs animate-fade-in">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-5 h-5 text-teal-600 flex-shrink-0" />
+                <span>Your password has been updated successfully! Welcome back to SEO Audit Pro.</span>
+              </div>
+              <button
+                type="button"
+                onClick={clearPasswordResetSuccess}
+                className="text-xs font-bold text-teal-700 hover:text-teal-900 ml-4 px-2.5 py-1 rounded-lg hover:bg-teal-100/60 transition cursor-pointer"
+              >
+                Dismiss
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={clearPasswordResetSuccess}
-              className="text-xs font-bold text-teal-700 hover:text-teal-900 ml-4 px-2.5 py-1 rounded-lg hover:bg-teal-100/60 transition cursor-pointer"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
+          )}
 
-        {/* Super Custom Pages Mode (100% Isolated) */}
-        {activeNav === "super-custom" && (
-          <Suspense
-            fallback={
-              <div className="flex items-center justify-center py-24">
-                <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
-              </div>
-            }
-          >
-            <SuperCustomPages />
-          </Suspense>
-        )}
-
-        {/* OD Queue Mode (Super Admin Only) */}
-        {activeNav === "od-jobs" && isAdmin && (
-          <Suspense
-            fallback={
-              <div className="flex items-center justify-center py-24">
-                <Loader2 className="w-8 h-8 text-teal-500 animate-spin" />
-              </div>
-            }
-          >
-            <OdJobsView />
-          </Suspense>
-        )}
-
-        {/* Site Dashboard Mode (Super Admin Only) */}
-        {activeNav === "site-dashboard" && isAdmin && (
-          <Suspense
-            fallback={
-              <div className="flex items-center justify-center py-24">
-                <Loader2 className="w-8 h-8 text-teal-500 animate-spin" />
-              </div>
-            }
-          >
-            <SiteDashboardView
+          {/* CRM Audit History Table */}
+          {activeNav === "history" && !isGuest && (
+            <AuditHistoryView
               audits={audits}
-              userId={user?.id || null}
-              onRunAudit={(targetUrl, mode, depth) => {
-                setActiveNav("audit");
-                handleAudit(targetUrl, mode, depth);
-              }}
-              onSelectAudit={(a) => {
-                handleSelect(a);
+              loading={loadingHistory}
+              selectedId={selected?.id || null}
+              onSelect={(audit, domainAudits) => {
+                handleSelect(audit, domainAudits);
                 setActiveNav("audit");
               }}
-              onOpenAuditStudio={() => setActiveNav("audit")}
-              initialSiteUrl={selected?.url || null}
+              onDelete={handleDelete}
+              onDeleteMany={handleDeleteMany}
+              onRefresh={fetchAudits}
             />
-          </Suspense>
-        )}
+          )}
 
-        {/* Primary Audit Studio (Accessible to Any User) */}
-        {(activeNav === "audit" || !isAdmin) && (
-          <div className="space-y-6">
-            <section className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-6">
-              {/* Audit form card */}
-              <div className="bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-7 shadow-xs">
-                <div className="flex items-center justify-between mb-5 flex-wrap gap-3">
-                  <div className="flex items-center gap-3 flex-wrap">
-                    <h2 className="text-base font-extrabold text-slate-800 tracking-tight">
-                      Launch Website Audit
-                    </h2>
-                    {/* Tool switcher tab */}
-                    <div className="flex p-0.5 bg-slate-100 rounded-xl border border-slate-200 text-xs font-semibold">
-                      <button
-                        type="button"
-                        onClick={() => setDashboardToolTab("audit")}
-                        className={`px-3 py-1.5 rounded-lg transition ${
-                          dashboardToolTab === "audit"
-                            ? "bg-white text-slate-800 shadow-xs font-bold"
-                            : "text-slate-500 hover:text-slate-800"
-                        }`}
-                      >
-                        Audit Studio
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDashboardToolTab("sitemap")}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition ${
-                          dashboardToolTab === "sitemap"
-                            ? "bg-white text-teal-700 shadow-xs font-bold"
-                            : "text-slate-500 hover:text-teal-700"
-                        }`}
-                      >
-                        <FileCode2 className="w-3.5 h-3.5 text-teal-600" />
-                        <span>Sitemap Extractor</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDashboardToolTab("redirects")}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition ${
-                          dashboardToolTab === "redirects"
-                            ? "bg-white text-amber-700 shadow-xs font-bold"
-                            : "text-slate-500 hover:text-amber-700"
-                        }`}
-                      >
-                        <ArrowRightLeft className="w-3.5 h-3.5 text-amber-600" />
-                        <span>Redirecting Links</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDashboardToolTab("meta")}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition ${
-                          dashboardToolTab === "meta"
-                            ? "bg-white text-indigo-700 shadow-xs font-bold"
-                            : "text-slate-500 hover:text-indigo-700"
-                        }`}
-                      >
-                        <FileText className="w-3.5 h-3.5 text-indigo-600" />
-                        <span>Title / Meta / H1</span>
-                      </button>
+          {/* Sitemap Extractor Tool */}
+          {activeNav === "sitemap" && (
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-2xs">
+              <SitemapExtractor
+                isInline={true}
+                onSendToBatchAudit={(urls) => {
+                  setPendingBatchUrls(urls.join("\n"));
+                  setActiveNav("audit");
+                }}
+                onExtractMetaForUrls={(urls) => {
+                  setPendingMetaUrls(urls.join("\n"));
+                  setActiveNav("meta");
+                }}
+                onAuditSinglePage={(url) => {
+                  setActiveNav("audit");
+                  handleAudit(url, "single", "deep");
+                  setTimeout(() => resultsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+                }}
+              />
+            </div>
+          )}
+
+          {/* Redirect Checker Tool */}
+          {activeNav === "redirects" && (
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-2xs">
+              <RedirectExtractor
+                onAuditSinglePage={(url) => {
+                  setActiveNav("audit");
+                  handleAudit(url, "single", "deep");
+                  setTimeout(() => resultsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+                }}
+              />
+            </div>
+          )}
+
+          {/* Title / Meta / H1 Extractor Tool */}
+          {activeNav === "meta" && (
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-2xs">
+              <MetaExtractor
+                initialUrls={pendingMetaUrls}
+                onAuditSinglePage={(url) => {
+                  setActiveNav("audit");
+                  handleAudit(url, "single", "deep");
+                  setTimeout(() => resultsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+                }}
+              />
+            </div>
+          )}
+
+          {/* Super Custom Pages Mode */}
+          {activeNav === "super-custom" && (
+            <Suspense
+              fallback={
+                <div className="flex items-center justify-center py-24">
+                  <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
+                </div>
+              }
+            >
+              <SuperCustomPages />
+            </Suspense>
+          )}
+
+          {/* OD Queue Mode (Super Admin Only) */}
+          {activeNav === "od-jobs" && isAdmin && (
+            <Suspense
+              fallback={
+                <div className="flex items-center justify-center py-24">
+                  <Loader2 className="w-8 h-8 text-teal-500 animate-spin" />
+                </div>
+              }
+            >
+              <OdJobsView />
+            </Suspense>
+          )}
+
+          {/* Site Accounts / Dashboard Mode (Super Admin Only) */}
+          {activeNav === "site-dashboard" && isAdmin && (
+            <Suspense
+              fallback={
+                <div className="flex items-center justify-center py-24">
+                  <Loader2 className="w-8 h-8 text-teal-500 animate-spin" />
+                </div>
+              }
+            >
+              <SiteDashboardView
+                audits={audits}
+                userId={user?.id || null}
+                onRunAudit={(targetUrl, mode, depth) => {
+                  setActiveNav("audit");
+                  handleAudit(targetUrl, mode, depth);
+                }}
+                onSelectAudit={(a) => {
+                  handleSelect(a);
+                  setActiveNav("audit");
+                }}
+                onOpenAuditStudio={() => setActiveNav("audit")}
+                initialSiteUrl={selected?.url || null}
+              />
+            </Suspense>
+          )}
+
+          {/* Primary Audit Studio */}
+          {activeNav === "audit" && (
+            <div className="space-y-6">
+              <section className="grid grid-cols-1 xl:grid-cols-[1fr_320px] gap-6">
+                {/* Audit Launch Card */}
+                <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-2xs">
+                  <div className="flex items-center justify-between mb-5 gap-3">
+                    <div>
+                      <h2 className="text-base font-extrabold text-slate-900 tracking-tight">
+                        Launch Website Audit
+                      </h2>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        Choose Single Page, Full Site Crawl, Batch URLs, or Staging inspection
+                      </p>
                     </div>
                   </div>
 
-                  <span className="text-xs font-semibold text-teal-700 bg-teal-50 px-2.5 py-1 rounded-full border border-teal-200/50">
-                    Engine Ready
-                  </span>
+                  <AuditForm
+                    onAudit={handleAudit}
+                    loading={loading}
+                    paused={paused}
+                    onPauseToggle={() => {
+                      if (paused) {
+                        setPaused(false);
+                        pauseRef.current = false;
+                      } else {
+                        setPaused(true);
+                        pauseRef.current = true;
+                      }
+                    }}
+                    initialBatchUrls={pendingBatchUrls}
+                    onOpenSitemapExtractor={() => setActiveNav("sitemap")}
+                  />
+
+                  {creditError && (
+                    <div className="mt-4 flex items-start gap-2.5 p-3.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-xs font-medium animate-fade-in">
+                      <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5 text-amber-600" />
+                      <span>{creditError}</span>
+                    </div>
+                  )}
+
+                  {error && view === "single" && (
+                    <div className="mt-4 flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50 text-rose-800 border border-rose-200 text-xs font-medium animate-fade-in">
+                      <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5 text-rose-600" />
+                      <span>{error}</span>
+                    </div>
+                  )}
                 </div>
 
-                {dashboardToolTab === "sitemap" ? (
-                  <SitemapExtractor
-                    isInline={true}
-                    onSendToBatchAudit={(urls) => {
-                      setPendingBatchUrls(urls.join("\n"));
-                      setDashboardToolTab("audit");
-                      setHistoryTab("multiple");
-                    }}
-                    onExtractMetaForUrls={(urls) => {
-                      setPendingMetaUrls(urls.join("\n"));
-                      setDashboardToolTab("meta");
-                    }}
-                    onAuditSinglePage={(url) => {
-                      setDashboardToolTab("audit");
-                      handleAudit(url, "single", "deep");
-                      setTimeout(() => resultsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
-                    }}
-                  />
-                ) : dashboardToolTab === "redirects" ? (
-                  <RedirectExtractor
-                    onAuditSinglePage={(url) => {
-                      setDashboardToolTab("audit");
-                      handleAudit(url, "single", "deep");
-                      setTimeout(() => resultsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
-                    }}
-                  />
-                ) : dashboardToolTab === "meta" ? (
-                  <MetaExtractor
-                    initialUrls={pendingMetaUrls}
-                    onAuditSinglePage={(url) => {
-                      setDashboardToolTab("audit");
-                      handleAudit(url, "single", "deep");
-                      setTimeout(() => resultsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
-                    }}
-                  />
-                ) : (
-                  <>
-                    <AuditForm
-                      onAudit={handleAudit}
-                      loading={loading}
-                      paused={paused}
-                      onPauseToggle={() => {
-                        if (paused) {
-                          setPaused(false);
-                          pauseRef.current = false;
-                        } else {
-                          setPaused(true);
-                          pauseRef.current = true;
-                        }
-                      }}
-                      onScopeChange={(scope) => {
-                        if (scope === "single" || scope === "crawl" || scope === "multiple") {
-                          setHistoryTab(scope);
-                        }
-                      }}
-                      initialBatchUrls={pendingBatchUrls}
-                      onOpenSitemapExtractor={() => setDashboardToolTab("sitemap")}
-                    />
+                {/* Right Sidebar: Quota + Compact Quick-Jump Recent Audits */}
+                <aside className="space-y-4">
+                  {!isGuest && <CreditDisplay />}
 
-                    {creditError && (
-                      <div className="mt-4 flex items-start gap-2.5 p-3.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-xs font-medium animate-fade-in">
-                        <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5 text-amber-600" />
-                        <span>{creditError}</span>
-                      </div>
-                    )}
-
-                    {error && view === "single" && (
-                      <div className="mt-4 flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50 text-rose-800 border border-rose-200 text-xs font-medium animate-fade-in">
-                        <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5 text-rose-600" />
-                        <span>{error}</span>
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-
-              {/* Right sidebar: Credits + Recent Activity */}
-              <aside className="space-y-4">
-                {!isGuest && <CreditDisplay />}
-
-                {isGuest && (
-                  <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
-                    <div className="p-4 space-y-2">
+                  {isGuest && (
+                    <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 space-y-2.5">
                       <div className="flex items-center gap-2.5">
                         <div className="w-8 h-8 rounded-xl bg-teal-50 flex items-center justify-center text-teal-600">
                           <Ghost className="w-4 h-4" />
@@ -1193,106 +1178,131 @@ function App() {
                       {guestCredits !== null && (
                         <div className="p-2.5 rounded-xl bg-teal-50/50 border border-teal-100 flex items-center justify-between">
                           <span className="text-xs text-slate-600 font-medium">Credits Left:</span>
-                          <span className="text-xs font-extrabold text-teal-700">{guestCredits} / 5</span>
+                          <span className="text-xs font-extrabold text-teal-700 tabular-nums">{guestCredits} / 5</span>
                         </div>
                       )}
 
                       <p className="text-[11px] text-slate-400 leading-snug">
-                        Create an account to save full audit reports and unlock deep parallel scanning.
+                        Sign in to save full audit history and unlock deep parallel scanning.
                       </p>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                {!isGuest && (
-                  <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
-                    <div className="flex items-center justify-between p-4 border-b border-slate-100">
-                      <div className="flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-lg bg-teal-50 flex items-center justify-center text-teal-600">
-                          <History className="w-3.5 h-3.5" />
+                  {!isGuest && (
+                    <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+                      <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
+                        <div className="flex items-center gap-2">
+                          <History className="w-3.5 h-3.5 text-teal-600" />
+                          <p className="text-xs font-bold text-slate-800">Recent Audits</p>
                         </div>
-                        <p className="text-xs font-bold text-slate-800">Recent Audits</p>
+                        <button
+                          type="button"
+                          onClick={() => setActiveNav("history")}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-teal-600 hover:text-teal-700 cursor-pointer"
+                        >
+                          <span>All ({audits.length})</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </button>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => setShowAllHistory(true)}
-                        className="text-xs font-bold text-teal-600 hover:text-teal-700 transition-colors cursor-pointer"
-                      >
-                        View All ({audits.length})
-                      </button>
+                      <div className="divide-y divide-slate-100">
+                        {loadingHistory ? (
+                          <div className="flex items-center justify-center py-6">
+                            <Loader2 className="w-4 h-4 text-slate-300 animate-spin" />
+                          </div>
+                        ) : audits.length === 0 ? (
+                          <p className="text-xs text-slate-400 text-center py-6">No recent audits yet.</p>
+                        ) : (
+                          audits.slice(0, 5).map((item) => {
+                            let host = item.url;
+                            try {
+                              host = new URL(item.url).hostname.replace(/^www\./, "");
+                            } catch {
+                              // keep raw
+                            }
+                            const isItemSelected = selected?.id === item.id;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => handleSelect(item)}
+                                className={`w-full flex items-center justify-between gap-2 px-4 py-2.5 text-left transition cursor-pointer ${
+                                  isItemSelected ? "bg-teal-50/70" : "hover:bg-slate-50"
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-slate-800 truncate">
+                                    {host}
+                                  </p>
+                                  <p className="text-[10px] text-slate-400 uppercase tracking-wider font-medium">
+                                    {item.audit_type || "single"}
+                                  </p>
+                                </div>
+                                {item.score !== null ? (
+                                  <span className={`text-xs font-extrabold tabular-nums ${scoreColor(item.score)}`}>
+                                    {item.score}
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] text-slate-400">—</span>
+                                )}
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
                     </div>
+                  )}
+                </aside>
+              </section>
 
-                    <div className="p-3">
-                      {loadingHistory ? (
-                        <div className="flex items-center justify-center py-6">
-                          <Loader2 className="w-5 h-5 text-slate-300 animate-spin" />
-                        </div>
-                      ) : (
-                        <HistoryList
-                          audits={audits}
-                          onSelect={handleSelect}
-                          selectedId={selected?.id || null}
-                          onDelete={handleDelete}
-                          onDeleteMany={handleDeleteMany}
-                          onRefresh={fetchAudits}
-                          activeTab={historyTab}
-                          onTabChange={setHistoryTab}
-                        />
-                      )}
+              {/* Section 2: Results / Scanner / Ready Hero */}
+              <section ref={resultsSectionRef} className="bg-white rounded-2xl border border-slate-200/90 p-6 sm:p-8 shadow-2xs min-h-[420px]">
+                {loading ? (
+                  <ModernScanningState
+                    url={selected?.url || (view === "crawl" ? crawlBaseUrl : "")}
+                    isCrawl={view === "crawl"}
+                  />
+                ) : view === "crawl" && (crawlPages.length > 0 || isCrawling || error) ? (
+                  <CrawlResultsView
+                    pages={crawlPages}
+                    baseUrl={crawlBaseUrl}
+                    sitemapUrl={crawlSitemapUrl}
+                    crawlProgress={crawlProgress}
+                    isCrawling={isCrawling}
+                    paused={paused}
+                    totalDiscoveredUrls={crawlTotalDiscovered || undefined}
+                    onOpenStealthQueue={isAdmin ? () => setStealthQueueOpen(true) : undefined}
+                  />
+                ) : result && selected ? (
+                  <ResultsView
+                    result={result}
+                    url={selected.url}
+                    auditId={selected.id}
+                    onDelete={() => handleDelete(selected.id)}
+                    onCreateSiteDashboard={isAdmin ? () => setActiveNav("site-dashboard") : undefined}
+                  />
+                ) : error ? (
+                  <div className="flex flex-col items-center justify-center py-20 text-center animate-fade-in">
+                    <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-200/80 flex items-center justify-center text-rose-500 mb-3.5">
+                      <AlertCircle className="w-7 h-7" />
                     </div>
+                    <p className="text-base font-bold text-slate-800">{error}</p>
+                    <p className="text-xs text-slate-400 mt-1 max-w-sm">
+                      {view === "crawl"
+                        ? "Make sure your domain has an accessible sitemap.xml file."
+                        : "Please verify the URL is live and try again."}
+                    </p>
                   </div>
+                ) : (
+                  <ReadyHeroState
+                    onSelectSample={(sampleUrl) => handleAudit(sampleUrl, "crawl", "standard")}
+                  />
                 )}
-              </aside>
-            </section>
-
-            {/* Section 2: Results / Scanner / Ready Hero */}
-            <section ref={resultsSectionRef} className="bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-8 shadow-xs min-h-[460px]">
-              {loading ? (
-                <ModernScanningState
-                  url={selected?.url || (view === "crawl" ? crawlBaseUrl : "")}
-                  isCrawl={view === "crawl"}
-                />
-              ) : view === "crawl" && (crawlPages.length > 0 || isCrawling || error) ? (
-                <CrawlResultsView
-                  pages={crawlPages}
-                  baseUrl={crawlBaseUrl}
-                  sitemapUrl={crawlSitemapUrl}
-                  crawlProgress={crawlProgress}
-                  isCrawling={isCrawling}
-                  paused={paused}
-                  totalDiscoveredUrls={crawlTotalDiscovered || undefined}
-                  onOpenStealthQueue={isAdmin ? () => setStealthQueueOpen(true) : undefined}
-                />
-              ) : result && selected ? (
-                <ResultsView
-                  result={result}
-                  url={selected.url}
-                  auditId={selected.id}
-                  onDelete={() => handleDelete(selected.id)}
-                  onCreateSiteDashboard={isAdmin ? () => setActiveNav("site-dashboard") : undefined}
-                />
-              ) : error ? (
-                <div className="flex flex-col items-center justify-center py-20 text-center animate-fade-in">
-                  <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-200/80 flex items-center justify-center text-rose-500 mb-3.5">
-                    <AlertCircle className="w-7 h-7" />
-                  </div>
-                  <p className="text-base font-bold text-slate-800">{error}</p>
-                  <p className="text-xs text-slate-400 mt-1 max-w-sm">
-                    {view === "crawl"
-                      ? "Make sure your domain has an accessible sitemap.xml file."
-                      : "Please verify the URL is live and try again."}
-                  </p>
-                </div>
-              ) : (
-                <ReadyHeroState
-                  onSelectSample={(sampleUrl) => handleAudit(sampleUrl, "crawl", "standard")}
-                />
-              )}
-            </section>
-          </div>
-        )}
-      </main>
+              </section>
+            </div>
+          )}
+        </main>
+      </div>
 
       {/* Account & Password Settings Modal */}
       {showAccountModal && (
@@ -1317,19 +1327,6 @@ function App() {
             isOpen={stealthQueueOpen}
             onClose={() => setStealthQueueOpen(false)}
             onOpenReport={handleOpenStealthReport}
-          />
-        </Suspense>
-      )}
-
-      {/* All History Modal Fallback */}
-      {!isGuest && showAllHistory && (
-        <Suspense fallback={null}>
-          <AllHistoryModal
-            open={showAllHistory}
-            onClose={() => setShowAllHistory(false)}
-            onSelect={handleSelect}
-            onDelete={handleDelete}
-            onDeleteMany={handleDeleteMany}
           />
         </Suspense>
       )}

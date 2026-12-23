@@ -122,7 +122,9 @@ const ISSUE_DEFS: Omit<SuperCustomIssue, "affectedUrls">[] = [
   { id: "links-4", listGroup: "2 Links", itemNumber: "4", priority: "Serious", problem: "Orphan page (0 internal inlinks from other crawled pages).", whatToDo: "Add internal links pointing to this page from relevant hubs.", owner: "Content" },
   { id: "links-5", listGroup: "2 Links", itemNumber: "5", priority: "Next", problem: "Weak page (only 1 internal inlink).", whatToDo: "Add a second contextual internal link or redirect if obsolete.", owner: "Webflow" },
   { id: "links-6", listGroup: "2 Links", itemNumber: "6", priority: "Next", problem: "Comparison page (/alternative/...) does not link to /pricing.", whatToDo: "Link each comparison page to /pricing and the migration guide.", owner: "Content" },
-  { id: "links-8", listGroup: "2 Links", itemNumber: "8", priority: "Next", problem: "Customer story (/case-study/...) does not link to any product/integration.", whatToDo: "Link the product or integration the customer used.", owner: "Content" },
+  { id: "links-7", listGroup: "2 Links", itemNumber: "106", priority: "Next", problem: "9 competitor posts do not link to the matching comparison page.", whatToDo: "Add one link in the text of each to the matching /alternative/... page.", owner: "Content" },
+  { id: "links-8", listGroup: "2 Links", itemNumber: "107", priority: "Next", problem: "Customer stories (/case-study/...) do not link to any product/integration.", whatToDo: "Link the product or integration the customer used.", owner: "Content" },
+  { id: "links-9", listGroup: "2 Links", itemNumber: "108", priority: "Next", problem: "Contract posts do not link to a contract product page.", whatToDo: "Link to /intelligent-contract-management or the matching feature page.", owner: "Content" },
   { id: "links-10", listGroup: "2 Links", itemNumber: "10", priority: "Next", problem: "Vague link anchor text ('Learn more', 'here', 'Read more').", whatToDo: "Replace generic anchor text with the target page's descriptive name.", owner: "Content" },
   { id: "links-13", listGroup: "2 Links", itemNumber: "13", priority: "Small", problem: "Bare URL used as visible link text.", whatToDo: "Use descriptive words instead of raw URLs (except /llm-info).", owner: "Content" },
 
@@ -147,6 +149,16 @@ const ISSUE_DEFS: Omit<SuperCustomIssue, "affectedUrls">[] = [
   { id: "brand-12", listGroup: "6 Brand facts", itemNumber: "12", priority: "Small", problem: "Customer count '48,000' written without '+'.", whatToDo: "Update '48,000' to '48,000+'.", owner: "Webflow" },
   { id: "brand-15", listGroup: "6 Brand facts", itemNumber: "15", priority: "Small", problem: "Known spelling mistakes (Managing Dirfector, eSigntaure, annouced, forgivness, HIPPA, upto).", whatToDo: "Fix the typo on each listed page.", owner: "Content" },
   { id: "conv-14", listGroup: "5 Conversion (main pages)", itemNumber: "14", priority: "Small", problem: "Lowercase 'signeasy' brand name in visible copy.", whatToDo: "Capitalize 'Signeasy'.", owner: "Content" },
+  { id: "conv-button-words", listGroup: "5 Conversion (main pages)", itemNumber: "124", priority: "Small", problem: "Button words vary ('Start eSign Trial' vs 'Start Free Trial', 'Contact Us' vs 'Request Demo').", whatToDo: "Use one consistent label for each action.", owner: "Webflow" },
+  { id: "brand-trust-seal", listGroup: "6 Brand facts", itemNumber: "128", priority: "Next", problem: "Pages disagree on which plan includes Trust Seal.", whatToDo: "Confirm the right plan and align /pricing, /security/trust-seal, and posts.", owner: "Content" },
+  { id: "brand-user-numbers", listGroup: "6 Brand facts", itemNumber: "129/146", priority: "Next", problem: "User/customer numbers disagree (1M+, 10 million, 130,000, 100,000).", whatToDo: "Standardize user count or add the year to older figures.", owner: "Content" },
+  { id: "brand-twitter-schema", listGroup: "6 Brand facts", itemNumber: "130", priority: "Small", problem: "Old twitter.com/signeasy address in hidden JSON-LD schema.", whatToDo: "Update hidden schema to x.com/GetSigneasy.", owner: "Webflow" },
+  { id: "brand-setup-time", listGroup: "6 Brand facts", itemNumber: "131", priority: "Small", problem: "Setup time varies ('under 24 hours' vs 'within 48 hours').", whatToDo: "Clarify which product/process each timeframe refers to.", owner: "Content" },
+  { id: "conv-3-docs-free", listGroup: "7 Conversion (tools, comparisons)", itemNumber: "145", priority: "Small", problem: "'3 documents free' sits beside Start Free Trial with no explanation.", whatToDo: "Remove it or explain what it means.", owner: "Content" },
+  { id: "conv-best-in-world", listGroup: "7 Conversion (tools, comparisons)", itemNumber: "147", priority: "Small", problem: "Unsubstantiated 'best in the world' claim.", whatToDo: "Replace with what the tool actually does.", owner: "Content" },
+  { id: "conv-salary-quote", listGroup: "7 Conversion (tools, comparisons)", itemNumber: "148", priority: "Small", problem: "Inconsistent customer quote ('salary updates' vs 'changes in salary').", whatToDo: "Use the customer's exact words on both pages.", owner: "Content" },
+  { id: "conv-rival-facts", listGroup: "7 Conversion (tools, comparisons)", itemNumber: "149", priority: "Small", problem: "'Slow customer support' or 'Clunky UI' stated as facts about rivals.", whatToDo: "Quote a dated review or remove.", owner: "Content" },
+  { id: "conv-grammar-slips", listGroup: "7 Conversion (tools, comparisons)", itemNumber: "150", priority: "Small", problem: "Grammar slips ('is a best Docusign alternative', 'an easy-to-use eSignatures').", whatToDo: "Fix phrasing to 'strong Docusign alternative' / 'an easy-to-use eSignature tool'.", owner: "Content" },
 ];
 
 function normalizeKey(u: string): string {
@@ -437,22 +449,52 @@ export async function runSuperCustomAudit(options: {
         if (vagueLinks > 0) addHit("links-10", pageUrl, `${vagueLinks} vague anchor text link(s)`);
         if (bareUrlLinks > 0) addHit("links-13", pageUrl, `${bareUrlLinks} bare URL link text(s)`);
 
-        // Page-type specific link checks
+        // Body-only links (exclude header, nav, footer) for "in its text" checks
+        const bodyLinkClone = doc.body?.cloneNode(true) as Element | undefined;
+        bodyLinkClone?.querySelectorAll("header, nav, footer, [role='navigation']").forEach((el) => el.remove());
+        const bodyLinks: { href: string; text: string }[] = [];
+        for (const a of Array.from(bodyLinkClone?.querySelectorAll("a[href]") || [])) {
+          const rawHref = (a.getAttribute("href") || "").trim();
+          if (!rawHref || rawHref === "#" || /^javascript:/i.test(rawHref)) continue;
+          try {
+            const resolved = new URL(rawHref, finalUrl || pageUrl).href;
+            if (resolved.startsWith(origin)) {
+              bodyLinks.push({ href: resolved, text: (a.textContent || "").replace(/\s+/g, " ").trim() });
+            }
+          } catch { /* ignore */ }
+        }
+
+        // Page-type specific body-link checks (excluding header/nav/footer)
         const pathname = new URL(pageUrl).pathname.toLowerCase();
-        const linksToProduct = internalLinks.some((l) =>
+        const linksToProduct = bodyLinks.some((l) =>
           PRODUCT_PATH_PREFIXES.some((p) => new URL(l.href).pathname.toLowerCase().startsWith(p))
         );
         if (pathname.startsWith("/blog/") && !linksToProduct) {
-          addHit("links-1", pageUrl, "Blog post has 0 links to product pages");
+          addHit("links-1", pageUrl, "Blog post body has 0 links to product pages");
         }
-        if (pathname.includes("esignature") && pathname.startsWith("/blog/") && !linksToProduct) {
-          addHit("links-2", pageUrl, "eSignature post does not link to product page");
+        if (/esign|e-sign|electronic-sign/i.test(`${pathname} ${title}`) && pathname.startsWith("/blog/") && !linksToProduct) {
+          addHit("links-2", pageUrl, "eSignature post body does not link to product page");
         }
-        if (pathname.startsWith("/alternative/") && !internalLinks.some((l) => new URL(l.href).pathname.toLowerCase().startsWith("/pricing"))) {
-          addHit("links-6", pageUrl, "Comparison page does not link to /pricing");
+        if (pathname.startsWith("/alternative/") && !bodyLinks.some((l) => new URL(l.href).pathname.toLowerCase().startsWith("/pricing"))) {
+          addHit("links-6", pageUrl, "Comparison page body does not link to /pricing");
+        }
+        const compPostSlugs = [
+          "docusign-api-pricing", "docusign-for-hr", "docusign-iam-pricing",
+          "docusign-not-working-troubleshooting-tips", "is-docusign-hipaa-compliant",
+          "what-is-a-docusign-envelope", "what-is-docusign",
+          "dropbox-sign-pricing", "zoho-sign-pricing",
+        ];
+        if (compPostSlugs.some((s) => pathname.includes(s)) && !bodyLinks.some((l) => new URL(l.href).pathname.toLowerCase().startsWith("/alternative/"))) {
+          addHit("links-7", pageUrl, "Competitor post body does not link to /alternative/... comparison page");
         }
         if (pathname.startsWith("/case-study/") && !linksToProduct) {
-          addHit("links-8", pageUrl, "Customer story does not link to any product/integration");
+          addHit("links-8", pageUrl, "Customer story body does not link to any product/integration");
+        }
+        if (pathname.startsWith("/blog/") && /contract/i.test(pathname) && !bodyLinks.some((l) => {
+          const lp = new URL(l.href).pathname.toLowerCase();
+          return lp.includes("contract-management") || lp.includes("contract-insights");
+        })) {
+          addHit("links-9", pageUrl, "Contract post body does not link to contract product page");
         }
 
         // Brand facts & Conversion text checks
@@ -491,6 +533,36 @@ export async function runSuperCustomAudit(options: {
         }
         if (/\bsigneasy\b/.test(visibleText)) {
           addHit("conv-14", pageUrl, "Lowercase 'signeasy' found in copy");
+        }
+        if (/start\s+esign\s+trial/i.test(visibleText)) {
+          addHit("conv-button-words", pageUrl, "Uses 'Start eSign Trial' wording");
+        }
+        if (/trust\s*seal/i.test(visibleText)) {
+          addHit("brand-trust-seal", pageUrl, visibleText.match(/.{0,30}trust\s*seal.{0,50}/i)?.[0] || "Mentions Trust Seal");
+        }
+        if (/\b(1M\+\s*(?:active\s+users|professionals)|10\s*million\s*users|130,000|100,000\s*business)/i.test(visibleText)) {
+          addHit("brand-user-numbers", pageUrl, visibleText.match(/\b(1M\+\s*(?:active\s+users|professionals)|10\s*million\s*users|130,000|100,000\s*business)/i)?.[0] || "User number variance");
+        }
+        if (ldScripts.some((s) => /twitter\.com\/signeasy/i.test(s.textContent || ""))) {
+          addHit("brand-twitter-schema", pageUrl, "JSON-LD contains twitter.com/signeasy");
+        }
+        if (/\b(within\s+48\s+hours|under\s+24\s+hours)\b/i.test(visibleText)) {
+          addHit("brand-setup-time", pageUrl, visibleText.match(/\b(within\s+48\s+hours|under\s+24\s+hours)\b/i)?.[0] || "Setup time");
+        }
+        if (/\b3\s+documents?\s+free\b/i.test(visibleText)) {
+          addHit("conv-3-docs-free", pageUrl, "Contains '3 documents free'");
+        }
+        if (/best\s+in\s+the\s+world/i.test(visibleText)) {
+          addHit("conv-best-in-world", pageUrl, "Contains 'best in the world'");
+        }
+        if (/\b(salary\s+updates|changes\s+in\s+salary)\b/i.test(visibleText)) {
+          addHit("conv-salary-quote", pageUrl, visibleText.match(/\b(salary\s+updates|changes\s+in\s+salary)\b/i)?.[0] || "Salary quote");
+        }
+        if (/\b(slow\s+customer\s+support|clunky\s+ui)\b/i.test(visibleText)) {
+          addHit("conv-rival-facts", pageUrl, visibleText.match(/\b(slow\s+customer\s+support|clunky\s+ui)\b/i)?.[0] || "Rival claim");
+        }
+        if (/(is\s+a\s+best\s+docusign\s+alternative|an\s+easy-to-use\s+esignatures)/i.test(visibleText)) {
+          addHit("conv-grammar-slips", pageUrl, visibleText.match(/(is\s+a\s+best\s+docusign\s+alternative|an\s+easy-to-use\s+esignatures)/i)?.[0] || "Grammar slip");
         }
 
         // Sitemap content checks

@@ -60,6 +60,7 @@ const LIST_GROUPS = [
   "4 Sitemap",
   "5 Conversion (main pages)",
   "6 Brand facts",
+  "7 Conversion (tools, comparisons)",
 ];
 
 export function SuperCustomPages() {
