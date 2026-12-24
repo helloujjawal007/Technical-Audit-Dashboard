@@ -726,6 +726,38 @@ export async function handlePlatformRoute(
       }
 
       if (merchantUpi) {
+        const db = loadDb();
+        const existingPending = db.payments.find(
+          (p) =>
+            p.accountId === caller.account!.id &&
+            p.planId === planId &&
+            p.provider === "upi_manual" &&
+            p.status === "pending" &&
+            !p.upiReference
+        );
+        if (existingPending) {
+          existingPending.createdAt = new Date().toISOString();
+          existingPending.amount = amount;
+        } else {
+          db.payments.unshift({
+            id: `PAY-${crypto.randomBytes(4).toString("hex").toUpperCase()}`,
+            accountId: caller.account.id,
+            accountEmail: caller.account.email,
+            planId,
+            currency: "INR",
+            amount,
+            provider: "upi_manual",
+            status: "pending",
+            externalOrderId: null,
+            externalPaymentId: null,
+            upiReference: null,
+            verified: false,
+            createdAt: new Date().toISOString(),
+            verifiedAt: null,
+          });
+        }
+        saveDb(db);
+
         const note = `SEO Audit Pro ${planId.toUpperCase()} (${caller.account.id})`;
         const upiUri = `upi://pay?pa=${encodeURIComponent(merchantUpi)}&pn=${encodeURIComponent(merchantName)}&am=${encodeURIComponent(String(amount))}&cu=INR&tn=${encodeURIComponent(note)}`;
         return send(res, 200, {
@@ -763,23 +795,40 @@ export async function handlePlatformRoute(
 
       const db = loadDb();
       const amount = planId === "admin" ? db.pricing.IN.adminMonthly : db.pricing.IN.userMonthly;
-      const payment: PaymentTransaction = {
-        id: `PAY-${crypto.randomBytes(4).toString("hex").toUpperCase()}`,
-        accountId: caller.account.id,
-        accountEmail: caller.account.email,
-        planId,
-        currency: "INR",
-        amount,
-        provider: "upi_manual",
-        status: "pending_verification",
-        externalOrderId: null,
-        externalPaymentId: null,
-        upiReference: utr,
-        verified: false,
-        createdAt: new Date().toISOString(),
-        verifiedAt: null,
-      };
-      db.payments.unshift(payment);
+      const existingQr = db.payments.find(
+        (p) =>
+          p.accountId === caller.account!.id &&
+          p.planId === planId &&
+          p.provider === "upi_manual" &&
+          p.status === "pending" &&
+          !p.upiReference
+      );
+      let payment: PaymentTransaction;
+      if (existingQr) {
+        existingQr.status = "pending_verification";
+        existingQr.upiReference = utr;
+        existingQr.amount = amount;
+        existingQr.createdAt = new Date().toISOString();
+        payment = existingQr;
+      } else {
+        payment = {
+          id: `PAY-${crypto.randomBytes(4).toString("hex").toUpperCase()}`,
+          accountId: caller.account.id,
+          accountEmail: caller.account.email,
+          planId,
+          currency: "INR",
+          amount,
+          provider: "upi_manual",
+          status: "pending_verification",
+          externalOrderId: null,
+          externalPaymentId: null,
+          upiReference: utr,
+          verified: false,
+          createdAt: new Date().toISOString(),
+          verifiedAt: null,
+        };
+        db.payments.unshift(payment);
+      }
       saveDb(db);
       return send(res, 201, {
         payment,
@@ -1099,6 +1148,7 @@ export async function handlePlatformRoute(
         payment.verified = true;
         payment.verifiedAt = new Date().toISOString();
         saveDb(db);
+        await syncTierToSupabaseSubscription(account.supabaseUserId, payment.planId);
         return send(res, 200, { payment, account: sanitizeAccount(account, db) }), true;
       }
 

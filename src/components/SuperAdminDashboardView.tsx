@@ -65,7 +65,7 @@ export function SuperAdminDashboardView({
 
   // Payment matching / filter
   const [paymentSearch, setPaymentSearch] = useState("");
-  const [paymentStatusFilter, setPaymentStatusFilter] = useState<"all" | "pending_verification" | "succeeded" | "failed">("all");
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<"all" | "pending" | "pending_verification" | "succeeded" | "failed">("all");
 
   // User & Admin directory filter
   const [userSearch, setUserSearch] = useState("");
@@ -374,11 +374,15 @@ export function SuperAdminDashboardView({
                             {latestPayment.currency === "INR" ? `₹${latestPayment.amount}` : `$${latestPayment.amount}`}
                           </span>
                           <span className="text-[10px] uppercase text-slate-500">{latestPayment.provider}</span>
-                          {latestPayment.upiReference && (
+                          {latestPayment.upiReference ? (
                             <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 font-mono text-[10px] font-bold text-blue-800 select-all">
                               UTR: {latestPayment.upiReference}
                             </span>
-                          )}
+                          ) : latestPayment.status === "pending" ? (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-700">
+                              QR Opened
+                            </span>
+                          ) : null}
                         </div>
                         <div className="text-[10px] text-slate-400">
                           {paidAt} · <span className="uppercase font-semibold">{latestPayment.status}</span>
@@ -472,11 +476,12 @@ export function SuperAdminDashboardView({
               placeholder="Match by UTR reference number, user email, or transaction ID..."
               className="flex-1 px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             />
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
               {(
                 [
                   { id: "all", label: "All" },
-                  { id: "pending_verification", label: `Pending (${metrics.pendingPayments})` },
+                  { id: "pending", label: `QR Opened (${payments.filter((p) => p.status === "pending").length})` },
+                  { id: "pending_verification", label: `UTR Pending (${metrics.pendingPayments})` },
                   { id: "succeeded", label: "Approved" },
                   { id: "failed", label: "Rejected" },
                 ] as const
@@ -545,27 +550,31 @@ export function SuperAdminDashboardView({
                     </td>
                     <td className="py-3 px-3 text-[11px] text-slate-600">
                       <span className="uppercase font-semibold text-slate-500">{p.provider}</span>
-                      {p.upiReference && (
+                      {p.upiReference ? (
                         <span className="ml-1.5 inline-flex px-2 py-0.5 rounded bg-blue-50 border border-blue-200 font-mono font-bold text-blue-800 select-all">
                           {p.upiReference}
                         </span>
-                      )}
+                      ) : p.status === "pending" ? (
+                        <span className="ml-1.5 inline-flex px-2 py-0.5 rounded bg-amber-50 border border-amber-200 font-semibold text-amber-700">
+                          QR Opened (awaiting UTR)
+                        </span>
+                      ) : null}
                     </td>
                     <td className="py-3 px-3">
                       <span
                         className={`inline-flex px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
                           p.status === "succeeded"
                             ? "bg-emerald-100 text-emerald-800"
-                            : p.status === "pending_verification"
+                            : p.status === "pending_verification" || p.status === "pending"
                             ? "bg-amber-100 text-amber-800"
                             : "bg-rose-100 text-rose-700"
                         }`}
                       >
-                        {p.status}
+                        {p.status === "pending" ? "QR Opened" : p.status}
                       </span>
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
-                      {p.status === "pending_verification" && (
+                      {(p.status === "pending_verification" || p.status === "pending") && (
                         <div className="inline-flex gap-1.5">
                           <button
                             type="button"
@@ -573,7 +582,7 @@ export function SuperAdminDashboardView({
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-bold cursor-pointer"
                           >
                             <CheckCircle2 className="w-3 h-3" />
-                            Approve
+                            Activate 1m
                           </button>
                           <button
                             type="button"
