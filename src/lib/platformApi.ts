@@ -343,7 +343,7 @@ export const platformApi = {
   },
   updateAccountAdmin(
     accountId: string,
-    patch: { status?: "active" | "inactive" | "suspended"; role?: PlatformRole; bonusCredits?: number; grantPlan?: "user" | "admin"; months?: number; expireNow?: boolean }
+    patch: { status?: "active" | "inactive" | "suspended"; role?: PlatformRole; bonusCredits?: number; grantPlan?: "free" | "user" | "admin"; months?: number; expireNow?: boolean }
   ) {
     return apiRequest<{ account: PlatformAccountView }>(
       `/api/platform/super/accounts/${encodeURIComponent(accountId)}`,

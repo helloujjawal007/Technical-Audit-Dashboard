@@ -67,6 +67,10 @@ export function SuperAdminDashboardView({
   const [paymentSearch, setPaymentSearch] = useState("");
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<"all" | "pending_verification" | "succeeded" | "failed">("all");
 
+  // User & Admin directory filter
+  const [userSearch, setUserSearch] = useState("");
+  const [userFilter, setUserFilter] = useState<"all" | "paid" | "admins" | "free">("all");
+
   const loadOverview = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -279,32 +283,113 @@ export function SuperAdminDashboardView({
       )}
 
       {tab === "users" && (
-        <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+        <div className="space-y-3">
+          <div className="bg-white rounded-xl border border-slate-200 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <input
+              type="text"
+              value={userSearch}
+              onChange={(e) => setUserSearch(e.target.value)}
+              placeholder="Search users/admins by email, user ID, or UTR reference..."
+              className="flex-1 px-3.5 py-2 rounded-lg border border-slate-200 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            />
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {(
+                [
+                  { id: "all", label: `All (${accounts.length})` },
+                  { id: "paid", label: "Paid Only" },
+                  { id: "admins", label: "Admins" },
+                  { id: "free", label: "Free / Expired" },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setUserFilter(f.id)}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                    userFilter === f.id
+                      ? "bg-slate-900 text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500">
               <tr>
                 <th className="py-2.5 px-4 font-bold">Account</th>
-                <th className="py-2.5 px-3 font-bold">Role</th>
+                <th className="py-2.5 px-3 font-bold">Role & Tier</th>
+                <th className="py-2.5 px-3 font-bold">Payment Reference & Time</th>
                 <th className="py-2.5 px-3 font-bold">Country / IP</th>
-                <th className="py-2.5 px-3 font-bold">Plan</th>
                 <th className="py-2.5 px-3 font-bold">Status</th>
-                <th className="py-2.5 px-4 font-bold text-right">Controls</th>
+                <th className="py-2.5 px-4 font-bold text-right">Assign Tier & Controls</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {accounts.map((a) => (
+              {accounts
+                .filter((a) => {
+                  if (userFilter === "paid" && !a.hasActivePaidAccess) return false;
+                  if (userFilter === "admins" && a.role !== "admin" && a.role !== "super_admin") return false;
+                  if (userFilter === "free" && a.hasActivePaidAccess) return false;
+                  const q = userSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  const acctPayments = payments.filter((p) => p.accountId === a.id);
+                  const matchesRef = acctPayments.some((p) => (p.upiReference || "").toLowerCase().includes(q));
+                  return (
+                    a.email.toLowerCase().includes(q) ||
+                    a.id.toLowerCase().includes(q) ||
+                    a.fullName.toLowerCase().includes(q) ||
+                    matchesRef
+                  );
+                })
+                .map((a) => {
+                  const userPayments = payments.filter((p) => p.accountId === a.id);
+                  const latestPayment = userPayments[0] || null;
+                  const paidAt = latestPayment
+                    ? new Date(latestPayment.verifiedAt || latestPayment.createdAt).toLocaleString()
+                    : null;
+
+                  return (
                 <tr key={a.id} className="hover:bg-slate-50/70">
                   <td className="py-3 px-4">
                     <p className="font-bold text-slate-900">{a.email}</p>
                     <p className="text-[11px] font-mono text-slate-400">{a.id} · {a.loginKeyPrefix}</p>
                   </td>
-                  <td className="py-3 px-3 uppercase text-[10px] font-bold text-slate-700">{a.role}</td>
+                  <td className="py-3 px-3">
+                    <div className="uppercase text-[10px] font-bold text-slate-700">{a.role}</div>
+                    <div>
+                      <span className="font-bold capitalize text-slate-800">{a.subscription.planId}</span>{" "}
+                      <span className="text-[10px] text-slate-400">({a.subscription.status})</span>
+                    </div>
+                  </td>
+                  <td className="py-3 px-3 text-[11px]">
+                    {latestPayment ? (
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-slate-800">
+                            {latestPayment.currency === "INR" ? `₹${latestPayment.amount}` : `$${latestPayment.amount}`}
+                          </span>
+                          <span className="text-[10px] uppercase text-slate-500">{latestPayment.provider}</span>
+                          {latestPayment.upiReference && (
+                            <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 font-mono text-[10px] font-bold text-blue-800 select-all">
+                              UTR: {latestPayment.upiReference}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          {paidAt} · <span className="uppercase font-semibold">{latestPayment.status}</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="text-slate-400">No payment recorded</span>
+                    )}
+                  </td>
                   <td className="py-3 px-3 text-[11px] text-slate-600">
                     {a.country} · <span className="font-mono">{a.networkIp}</span>
-                  </td>
-                  <td className="py-3 px-3">
-                    <span className="font-bold capitalize text-slate-800">{a.subscription.planId}</span>{" "}
-                    <span className="text-[10px] text-slate-400">({a.subscription.status})</span>
                   </td>
                   <td className="py-3 px-3">
                     <span
@@ -319,7 +404,20 @@ export function SuperAdminDashboardView({
                   </td>
                   <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
                     {a.role !== "super_admin" && (
-                      <>
+                      <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
+                        <select
+                          aria-label={`Assign tier for ${a.email}`}
+                          value={a.hasActivePaidAccess ? a.subscription.planId : "free"}
+                          onChange={(e) => {
+                            const val = e.target.value as "free" | "user" | "admin";
+                            handleAccountAction(a.id, { grantPlan: val, months: 1 });
+                          }}
+                          className="px-2 py-1 rounded border border-slate-200 bg-white text-[10px] font-bold text-slate-700 cursor-pointer"
+                        >
+                          <option value="free">Free Tier</option>
+                          <option value="user">User Tier (1m)</option>
+                          <option value="admin">Admin Tier (1m)</option>
+                        </select>
                         <button
                           type="button"
                           onClick={() => handleAccountAction(a.id, { grantPlan: "user", months: 1 })}
@@ -352,13 +450,15 @@ export function SuperAdminDashboardView({
                         >
                           {a.status === "active" ? "Suspend" : "Activate"}
                         </button>
-                      </>
+                      </div>
                     )}
                   </td>
                 </tr>
-              ))}
+                  );
+                })}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 

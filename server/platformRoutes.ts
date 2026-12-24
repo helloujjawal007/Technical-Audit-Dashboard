@@ -1114,7 +1114,23 @@ export async function handlePlatformRoute(
         if (body.bonusCredits !== undefined && Number.isFinite(Number(body.bonusCredits))) {
           target.bonusCredits = Math.max(0, Math.round(Number(body.bonusCredits)));
         }
-        if (body.grantPlan === "user" || body.grantPlan === "admin") {
+        if (body.grantPlan === "free") {
+          target.subscription = {
+            planId: "free",
+            currency: target.country === "IN" ? "INR" : "USD",
+            amountMonthly: 0,
+            status: "free",
+            startedAt: null,
+            renewalDate: null,
+            expiresAt: null,
+            provider: "none",
+            externalSubId: null,
+            lastPaymentId: target.subscription.lastPaymentId || null,
+          };
+          if (target.role !== "super_admin") {
+            target.role = "user";
+          }
+        } else if (body.grantPlan === "user" || body.grantPlan === "admin") {
           const cur: CurrencyCode = target.country === "IN" ? "INR" : "USD";
           const amt = body.grantPlan === "admin" ? db.pricing[cur === "INR" ? "IN" : "US"].adminMonthly : db.pricing[cur === "INR" ? "IN" : "US"].userMonthly;
           activateSubscription({
