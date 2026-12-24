@@ -290,8 +290,8 @@ function defaultPricing(): PricingConfig {
     IN: {
       currency: "INR",
       symbol: "₹",
-      userMonthly: 99,
-      adminMonthly: 299,
+      userMonthly: 1,
+      adminMonthly: 1,
     },
     US: {
       currency: "USD",
@@ -355,8 +355,14 @@ export function loadDb(): PlatformDatabase {
       const raw = fs.readFileSync(DB_FILE, "utf8");
       const parsed = JSON.parse(raw) as Partial<PlatformDatabase>;
       const pricing = parsed.pricing || defaultPricing();
-      if (pricing.updatedBy === "system" && pricing.limits?.freeDailyCredits > 5) {
-        pricing.limits.freeDailyCredits = 5;
+      if (pricing.updatedBy === "system") {
+        if (pricing.limits?.freeDailyCredits > 5) {
+          pricing.limits.freeDailyCredits = 5;
+        }
+        if (pricing.IN) {
+          pricing.IN.userMonthly = 1;
+          pricing.IN.adminMonthly = 1;
+        }
       }
       cachedDb = {
         pricing,

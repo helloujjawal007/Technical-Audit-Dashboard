@@ -49,8 +49,8 @@ export function SuperAdminDashboardView({
   const [currentVersion, setCurrentVersion] = useState("v1.1.0");
 
   // Pricing form
-  const [inUser, setInUser] = useState(99);
-  const [inAdmin, setInAdmin] = useState(299);
+  const [inUser, setInUser] = useState(1);
+  const [inAdmin, setInAdmin] = useState(1);
   const [usUser, setUsUser] = useState(5);
   const [usAdmin, setUsAdmin] = useState(19);
   const [guestCredits, setGuestCredits] = useState(5);

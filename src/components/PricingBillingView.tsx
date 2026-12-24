@@ -103,7 +103,7 @@ export function PricingBillingView({
         upiUri: res.upiUri,
         merchantUpi: res.merchantUpi || "",
         merchantName: res.merchantName || "SEO Audit Pro",
-        amount: res.amount || (planId === "admin" ? 299 : 99),
+        amount: res.amount || 1,
         note: res.note || "",
       });
     } else if (res.provider === "razorpay" && res.orderId) {
