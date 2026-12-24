@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import crypto from "node:crypto";
 import { checkRateLimit, getClientIp } from "./rateLimiter.js";
+import { syncAllSupabaseUsersToStore, syncTierToSupabaseSubscription } from "./supabaseAdminSync.js";
 import {
   loadDb,
   saveDb,
@@ -992,33 +993,35 @@ export async function handlePlatformRoute(
       const db = loadDb();
 
       if (urlPath === "/api/platform/super/overview" && method === "GET") {
-        const activeSubscribers = db.accounts.filter((a) => hasActivePaidAccess(a, db) && a.role !== "super_admin").length;
-        const adminAccounts = db.accounts.filter((a) => a.role === "admin").length;
-        const revenueInr = db.payments
+        await syncAllSupabaseUsersToStore();
+        const refreshedDb = loadDb();
+        const activeSubscribers = refreshedDb.accounts.filter((a) => hasActivePaidAccess(a, refreshedDb) && a.role !== "super_admin").length;
+        const adminAccounts = refreshedDb.accounts.filter((a) => a.role === "admin").length;
+        const revenueInr = refreshedDb.payments
           .filter((p) => p.verified && p.status === "succeeded" && p.currency === "INR")
           .reduce((sum, p) => sum + p.amount, 0);
-        const revenueUsd = db.payments
+        const revenueUsd = refreshedDb.payments
           .filter((p) => p.verified && p.status === "succeeded" && p.currency === "USD")
           .reduce((sum, p) => sum + p.amount, 0);
-        const guestCreditsUsed = db.guests.reduce((sum, g) => sum + g.creditsUsed, 0);
+        const guestCreditsUsed = refreshedDb.guests.reduce((sum, g) => sum + g.creditsUsed, 0);
 
         return send(res, 200, {
           metrics: {
-            totalUsers: db.accounts.length,
+            totalUsers: refreshedDb.accounts.length,
             activeSubscribers,
             adminAccounts,
-            guestUsers: db.guests.length,
+            guestUsers: refreshedDb.guests.length,
             guestCreditsUsed,
             revenueInr,
             revenueUsd,
-            pendingPayments: db.payments.filter((p) => p.status === "pending_verification").length,
+            pendingPayments: refreshedDb.payments.filter((p) => p.status === "pending_verification").length,
           },
-          accounts: db.accounts.map((a) => sanitizeAccount(a, db)),
-          payments: db.payments.slice(0, 100),
-          pricing: db.pricing,
+          accounts: refreshedDb.accounts.map((a) => sanitizeAccount(a, refreshedDb)),
+          payments: refreshedDb.payments.slice(0, 100),
+          pricing: refreshedDb.pricing,
           version: {
             current: readVersionFile(),
-            history: db.versions,
+            history: refreshedDb.versions,
           },
         }), true;
       }
@@ -1148,6 +1151,11 @@ export async function handlePlatformRoute(
           target.creditsDayKey = getUtcTodayKey();
         }
         saveDb(db);
+        if (body.grantPlan === "free" || body.grantPlan === "user" || body.grantPlan === "admin") {
+          await syncTierToSupabaseSubscription(target.supabaseUserId, body.grantPlan);
+        } else if (body.role === "user" || body.role === "admin" || body.role === "super_admin") {
+          await syncTierToSupabaseSubscription(target.supabaseUserId, body.role);
+        }
         return send(res, 200, { account: sanitizeAccount(target, db) }), true;
       }
 
