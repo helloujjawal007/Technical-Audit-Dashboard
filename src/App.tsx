@@ -25,7 +25,7 @@ import {
   getStealthJobs,
   type StealthJob,
 } from "@/lib/stealthQueue";
-import { getCreditUsage, getAllCreditUsage, recordCreditUsage, canStartAudit, getGuestCreditUsage, recordGuestCreditUsage, canStartGuestAudit } from "@/lib/credits";
+import { getCreditUsage, getAllCreditUsage, recordCreditUsage, canStartAudit, getGuestCreditUsage, recordGuestCreditUsage, canStartGuestAudit, CREDITS_UPDATED_EVENT } from "@/lib/credits";
 import { scoreColor, type AuditResult, type AuditRow, type AuditMode, type AuditDepth, type CrawlPageResult, type CustomExtractionFields } from "@/types";
 import { getStoredSelectedSuites, setStoredSelectedSuites, setStoredAuditSuite, type AuditSuite } from "@/components/SuiteSwitcher";
 import {
@@ -120,7 +120,7 @@ function App() {
   } | null>(null);
   const [copiedOneTimeKey, setCopiedOneTimeKey] = useState(false);
 
-  const effectiveAppRole = !user && platformAccount ? platformAccount.role : effectiveRole;
+  const effectiveAppRole = platformAccount ? platformAccount.role : effectiveRole;
   const isSuperAdmin = effectiveAppRole === "super_admin";
   const isAdmin = effectiveAppRole === "admin" || isSuperAdmin;
 
@@ -244,6 +244,27 @@ function App() {
       active = false;
     };
   }, [user]);
+
+  // Refresh platformAccount when window regains focus (e.g., returning from Stripe Checkout or after UPI approval)
+  useEffect(() => {
+    if (!user && !platformAccount) return;
+    let lastCheck = 0;
+    const handleFocus = () => {
+      const now = Date.now();
+      if (now - lastCheck < 15000) return;
+      lastCheck = now;
+      platformApi
+        .getAccount()
+        .then((res) => {
+          if (res?.account) setPlatformAccount(res.account);
+        })
+        .catch(() => {
+          // ignore transient errors
+        });
+    };
+    window.addEventListener("focus", handleFocus);
+    return () => window.removeEventListener("focus", handleFocus);
+  }, [user, platformAccount]);
 
   // Sync centralized export/download permission state across all tools & download utilities
   useEffect(() => {
@@ -389,21 +410,23 @@ function App() {
 
   const checkToolCredit = useCallback(
     async (actionType: AuditMode = "single"): Promise<{ allowed: boolean; message?: string }> => {
+      if (platformAccount) {
+        if (platformAccount.credits.remaining <= 0) {
+          const msg = platformAccount.hasActivePaidAccess
+            ? "Your daily credits are exhausted. Upgrade or wait until tomorrow UTC to continue."
+            : "Your free weekly credits are exhausted (5/week per user & network IP). Upgrade to User Tier (50 credits/day) to continue.";
+          setCreditError(msg);
+          return { allowed: false, message: msg };
+        }
+        setCreditError(null);
+        return { allowed: true };
+      }
       if (user) {
         const usage = await getCreditUsage(user.id, actionType, effectiveRole);
         const check = canStartAudit(usage);
         if (!check.allowed) {
           setCreditError(check.message || "Credit limit reached.");
           return { allowed: false, message: check.message || "Credit limit reached." };
-        }
-        setCreditError(null);
-        return { allowed: true };
-      }
-      if (platformAccount) {
-        if (platformAccount.credits.remaining <= 0) {
-          const msg = "Your daily credits are exhausted. Upgrade your plan to continue running audits.";
-          setCreditError(msg);
-          return { allowed: false, message: msg };
         }
         setCreditError(null);
         return { allowed: true };
@@ -432,7 +455,10 @@ function App() {
       });
       if (res.ok) {
         const data = (await res.json()) as { account?: PlatformAccountView };
-        if (data.account) setPlatformAccount(data.account);
+        if (data.account) {
+          setPlatformAccount(data.account);
+          window.dispatchEvent(new Event(CREDITS_UPDATED_EVENT));
+        }
       }
     } catch {
       // non-fatal sync
@@ -511,17 +537,21 @@ function App() {
       setStoredSelectedSuites(selectedSuites);
       setStoredAuditSuite(selectedSuites[0]);
     }
-    // Check credits — user, platform login-key account, or guest
-    if (user) {
+    // Check credits — authoritative platform account first, then Supabase user, then guest
+    if (platformAccount) {
+      if (platformAccount.credits.remaining <= 0) {
+        setCreditError(
+          platformAccount.hasActivePaidAccess
+            ? "Your daily credits are exhausted. Upgrade or wait until tomorrow UTC to continue."
+            : "Your free weekly credits are exhausted (5/week per user & network IP). Upgrade to User Tier (50 credits/day) to continue."
+        );
+        return;
+      }
+    } else if (user) {
       const usage = await getCreditUsage(user.id, mode, effectiveRole);
       const check = canStartAudit(usage);
       if (!check.allowed) {
         setCreditError(check.message || "Credit limit reached.");
-        return;
-      }
-    } else if (platformAccount) {
-      if (platformAccount.credits.remaining <= 0) {
-        setCreditError("Your daily credits are exhausted. Upgrade your plan to continue running audits.");
         return;
       }
     } else if (guest) {
@@ -1645,7 +1675,12 @@ function App() {
 
                 {/* Right Sidebar: Quota + Compact Quick-Jump Recent Audits */}
                 <aside className="space-y-4">
-                  {!isGuest && <CreditDisplay />}
+                  {!isGuest && (
+                    <CreditDisplay
+                      platformAccount={platformAccount}
+                      onUpgrade={() => setActiveNav("pricing")}
+                    />
+                  )}
 
                   {isGuest && (
                     <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 space-y-2.5">
