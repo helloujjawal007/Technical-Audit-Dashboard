@@ -211,7 +211,7 @@ export function AccountModal({
         {/* Content */}
         <div className="p-6 overflow-y-auto space-y-5 text-xs text-slate-600">
           {/* Magic Link Notice (if opened from magic link) */}
-          {initialPromptSetPassword && (
+          {initialPromptSetPassword && !success && (
             <div className="p-4 rounded-2xl bg-gradient-to-r from-teal-50 to-emerald-50 border border-teal-200/80 text-teal-900 space-y-1 shadow-xs animate-fade-in">
               <div className="flex items-center gap-2 font-bold text-teal-800 text-xs sm:text-sm">
                 <Sparkles className="w-4 h-4 text-teal-600" />
@@ -275,12 +275,23 @@ export function AccountModal({
 
             {/* Success Alert */}
             {success && (
-              <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-start gap-2.5 shadow-xs animate-fade-in" role="status">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 mt-0.5 flex-shrink-0" />
-                <span className="font-medium text-xs leading-relaxed">{success}</span>
+              <div className="space-y-4">
+                <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-start gap-2.5 shadow-xs animate-fade-in" role="status">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 mt-0.5 flex-shrink-0" />
+                  <span className="font-medium text-xs leading-relaxed">{success}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="w-full rounded-2xl bg-slate-900 text-white py-3 font-bold text-xs hover:bg-slate-800 transition flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span>Close</span>
+                </button>
               </div>
             )}
 
+            {!success && (
+              <>
             {/* Error Alert */}
             {error && (
               <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 flex items-start gap-2.5 shadow-xs animate-fade-in" role="alert">
@@ -423,6 +434,8 @@ export function AccountModal({
                 <span>Save Password to Database</span>
               </button>
             </div>
+              </>
+            )}
           </form>
         </div>
 
