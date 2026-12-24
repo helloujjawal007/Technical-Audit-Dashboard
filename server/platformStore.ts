@@ -354,8 +354,12 @@ export function loadDb(): PlatformDatabase {
     if (fs.existsSync(DB_FILE)) {
       const raw = fs.readFileSync(DB_FILE, "utf8");
       const parsed = JSON.parse(raw) as Partial<PlatformDatabase>;
+      const pricing = parsed.pricing || defaultPricing();
+      if (pricing.updatedBy === "system" && pricing.limits?.freeDailyCredits > 5) {
+        pricing.limits.freeDailyCredits = 5;
+      }
       cachedDb = {
-        pricing: parsed.pricing || defaultPricing(),
+        pricing,
         accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
         guests: Array.isArray(parsed.guests) ? parsed.guests : [],
         payments: Array.isArray(parsed.payments) ? parsed.payments : [],
