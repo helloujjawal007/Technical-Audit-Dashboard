@@ -63,6 +63,10 @@ export function SuperAdminDashboardView({
   const [newVersion, setNewVersion] = useState("");
   const [publishingVersion, setPublishingVersion] = useState(false);
 
+  // Payment matching / filter
+  const [paymentSearch, setPaymentSearch] = useState("");
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<"all" | "pending_verification" | "succeeded" | "failed">("all");
+
   const loadOverview = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -359,31 +363,93 @@ export function SuperAdminDashboardView({
       )}
 
       {tab === "payments" && (
-        <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-          {payments.length === 0 ? (
-            <div className="py-12 text-center text-xs text-slate-400">No payment transactions recorded yet.</div>
-          ) : (
+        <div className="space-y-3">
+          <div className="bg-white rounded-xl border border-slate-200 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <input
+              type="text"
+              value={paymentSearch}
+              onChange={(e) => setPaymentSearch(e.target.value)}
+              placeholder="Match by UTR reference number, user email, or transaction ID..."
+              className="flex-1 px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            />
+            <div className="flex items-center gap-1.5">
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "pending_verification", label: `Pending (${metrics.pendingPayments})` },
+                  { id: "succeeded", label: "Approved" },
+                  { id: "failed", label: "Rejected" },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setPaymentStatusFilter(f.id)}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                    paymentStatusFilter === f.id
+                      ? "bg-slate-900 text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+          {(() => {
+            const q = paymentSearch.trim().toLowerCase();
+            const filteredPayments = payments.filter((p) => {
+              if (paymentStatusFilter !== "all" && p.status !== paymentStatusFilter) return false;
+              if (!q) return true;
+              return (
+                (p.upiReference || "").toLowerCase().includes(q) ||
+                p.accountEmail.toLowerCase().includes(q) ||
+                p.id.toLowerCase().includes(q)
+              );
+            });
+            if (filteredPayments.length === 0) {
+              return (
+                <div className="py-12 text-center text-xs text-slate-400">
+                  {payments.length === 0
+                    ? "No payment transactions recorded yet."
+                    : "No payments match your search or filter."}
+                </div>
+              );
+            }
+            return (
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500">
                 <tr>
                   <th className="py-2.5 px-4 font-bold">Transaction</th>
                   <th className="py-2.5 px-3 font-bold">User</th>
                   <th className="py-2.5 px-3 font-bold">Plan & Amount</th>
-                  <th className="py-2.5 px-3 font-bold">Provider / UTR</th>
+                  <th className="py-2.5 px-3 font-bold">UTR / Reference</th>
                   <th className="py-2.5 px-3 font-bold">Status</th>
                   <th className="py-2.5 px-4 font-bold text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {payments.map((p) => (
+                {filteredPayments.map((p) => (
                   <tr key={p.id}>
-                    <td className="py-3 px-4 font-mono text-[11px] text-slate-700">{p.id}</td>
-                    <td className="py-3 px-3">{p.accountEmail}</td>
+                    <td className="py-3 px-4 font-mono text-[11px] text-slate-700">
+                      <div>{p.id}</div>
+                      <div className="text-[10px] text-slate-400 font-sans">
+                        {new Date(p.createdAt).toLocaleString()}
+                      </div>
+                    </td>
+                    <td className="py-3 px-3 font-medium text-slate-800">{p.accountEmail}</td>
                     <td className="py-3 px-3 font-bold capitalize">
                       {p.planId} · {p.currency === "INR" ? `₹${p.amount}` : `$${p.amount}`}
                     </td>
                     <td className="py-3 px-3 text-[11px] text-slate-600">
-                      {p.provider} {p.upiReference ? `· UTR: ${p.upiReference}` : ""}
+                      <span className="uppercase font-semibold text-slate-500">{p.provider}</span>
+                      {p.upiReference && (
+                        <span className="ml-1.5 inline-flex px-2 py-0.5 rounded bg-blue-50 border border-blue-200 font-mono font-bold text-blue-800 select-all">
+                          {p.upiReference}
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 px-3">
                       <span
@@ -424,7 +490,9 @@ export function SuperAdminDashboardView({
                 ))}
               </tbody>
             </table>
-          )}
+            );
+          })()}
+          </div>
         </div>
       )}
 
