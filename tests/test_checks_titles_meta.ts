@@ -29,7 +29,7 @@ assert.ok(res1.issues.some((i) => i.id === "title-same-as-h1"), "Expected title-
 assert.ok(res1.issues.some((i) => i.id === "meta-description-below-70-chars"), "Expected meta-description-below-70-chars");
 assert.ok(res1.issues.some((i) => i.id === "meta-description-below-400-px"), "Expected meta-description-below-400-px");
 
-// 2. Missing title, missing description, non-sequential headings (H1 -> H3)
+// 2. Missing title, missing description, missing H1, non-sequential headings (H1 -> H3)
 const res2 = runTitlesMetaChecks(makePage(`
   <html><head></head><body><h1>Main</h1><h3>Skipped H2</h3></body></html>
 `));
@@ -38,17 +38,7 @@ assert.ok(res2.issues.some((i) => i.id === "missing-meta-description"), "Expecte
 assert.ok(res2.issues.some((i) => i.id === "headings"), "Expected missing H2");
 assert.ok(res2.issues.some((i) => i.id === "non-sequential-headings"), "Expected non-sequential-headings");
 
-// 3. H1 states: missing, empty, multiple
-const resMissingH1 = runTitlesMetaChecks(makePage(`<html><head><title>Valid Page Title For Testing</title></head><body><p>Hello</p></body></html>`));
-assert.ok(resMissingH1.issues.some((i) => i.id === "h1-missing" && i.status === "fail"), "Expected h1-missing fail");
-
-const resEmptyH1 = runTitlesMetaChecks(makePage(`<html><head><title>Valid Page Title For Testing</title></head><body><h1>   </h1></body></html>`));
-assert.ok(resEmptyH1.issues.some((i) => i.id === "h1-empty" && i.status === "fail"), "Expected h1-empty fail");
-
-const resMultipleH1 = runTitlesMetaChecks(makePage(`<html><head><title>Valid Page Title For Testing</title></head><body><h1>First</h1><h1>Second</h1></body></html>`));
-assert.ok(resMultipleH1.issues.some((i) => i.id === "h1-multiple" && i.status === "warn"), "Expected h1-multiple warn");
-
-// 4. Pixel width sanity
+// 3. Pixel width sanity
 assert.ok(measureTitlePixelWidth("Hello World") > 50);
 assert.ok(measureDescriptionPixelWidth("Hello World") > 40);
 

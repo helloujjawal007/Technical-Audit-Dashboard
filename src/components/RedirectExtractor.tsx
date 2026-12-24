@@ -14,8 +14,10 @@ import {
   Play,
   Layers,
   Square,
+  Lock,
 } from "lucide-react";
 import { extractRedirectsApi, extractSitemapApi } from "@/lib/api";
+import { assertCanExport, useExportAccess } from "@/lib/exportAccess";
 import type { RedirectExtractionResult, RedirectingLinkEntry } from "@/types";
 
 interface RedirectExtractorProps {
@@ -325,7 +327,10 @@ export function RedirectExtractor({ onAuditSinglePage, onCheckCredit, onConsumeC
     setTimeout(() => setCopiedKey(null), 1500);
   };
 
+  const { canExport, tooltip: exportTooltip } = useExportAccess();
+
   const handleExportCsv = () => {
+    if (!assertCanExport()) return;
     if (filteredEntries.length === 0) return;
     const headers = [
       "Page",
@@ -645,9 +650,15 @@ export function RedirectExtractor({ onAuditSinglePage, onCheckCredit, onConsumeC
                 <button
                   type="button"
                   onClick={handleExportCsv}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition shadow-xs active:scale-95"
+                  aria-disabled={!canExport}
+                  title={!canExport ? exportTooltip : "Download redirecting links CSV"}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition shadow-xs ${
+                    canExport
+                      ? "border-slate-200 bg-white hover:bg-slate-50 text-slate-700 active:scale-95 cursor-pointer"
+                      : "border-slate-200 bg-slate-100 text-slate-500 opacity-75 cursor-not-allowed"
+                  }`}
                 >
-                  <Download className="w-3.5 h-3.5 text-slate-500" />
+                  {!canExport ? <Lock className="w-3.5 h-3.5 text-slate-400" /> : <Download className="w-3.5 h-3.5 text-slate-500" />}
                   <span>Export CSV</span>
                 </button>
               </div>

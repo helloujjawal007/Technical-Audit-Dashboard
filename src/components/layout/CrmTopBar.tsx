@@ -5,7 +5,7 @@ interface CrmTopBarProps {
   activeNav: NavPage;
   onOpenMobileMenu: () => void;
   onNewAudit: () => void;
-  isAdmin: boolean;
+  isSuperAdmin: boolean;
   odActiveCount: number;
   stealthActiveCount: number;
   onOpenOdJobs: () => void;
@@ -16,7 +16,7 @@ export function CrmTopBar({
   activeNav,
   onOpenMobileMenu,
   onNewAudit,
-  isAdmin,
+  isSuperAdmin,
   odActiveCount,
   stealthActiveCount,
   onOpenOdJobs,
@@ -52,7 +52,7 @@ export function CrmTopBar({
       </div>
 
       <div className="flex items-center gap-2 flex-shrink-0">
-        {isAdmin && odActiveCount > 0 && (
+        {isSuperAdmin && odActiveCount > 0 && (
           <button
             type="button"
             onClick={onOpenOdJobs}
@@ -64,7 +64,7 @@ export function CrmTopBar({
           </button>
         )}
 
-        {isAdmin && stealthActiveCount > 0 && (
+        {isSuperAdmin && stealthActiveCount > 0 && (
           <button
             type="button"
             onClick={onOpenStealthQueue}

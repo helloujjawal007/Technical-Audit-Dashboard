@@ -18,7 +18,9 @@ import {
   ListChecks,
   Globe,
   FolderArchive,
+  Lock,
 } from "lucide-react";
+import { useExportAccess } from "@/lib/exportAccess";
 import type { CrawlPageResult, CheckResult } from "@/types";
 import { CATEGORY_META } from "@/types";
 import { downloadCsv, buildIssueCsvFilename } from "@/lib/csv";
@@ -145,6 +147,7 @@ const SEVERITY_META: Record<
 };
 
 export function AhrefsSiteAuditView({ pages, baseUrl }: AhrefsSiteAuditViewProps) {
+  const { canExport, tooltip: exportTooltip } = useExportAccess();
   const [tab, setTab] = useState<AhrefsTab>("overview");
   const [severityFilter, setSeverityFilter] = useState<"all" | Severity>("all");
   const [issueSearch, setIssueSearch] = useState("");
@@ -461,19 +464,30 @@ export function AhrefsSiteAuditView({ pages, baseUrl }: AhrefsSiteAuditViewProps
             <button
               type="button"
               onClick={handleExportAllIssues}
-              className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
+              aria-disabled={!canExport}
+              title={!canExport ? exportTooltip : "Export all issues as CSV"}
+              className={`inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 ${
+                canExport
+                  ? "border-slate-300 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer"
+                  : "border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed"
+              }`}
             >
-              <Download className="w-3.5 h-3.5" />
+              {!canExport ? <Lock className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
               Export CSV
             </button>
             <button
               type="button"
               onClick={() => exportAhrefsZip(completed, baseUrl)}
               disabled={completed.length === 0}
-              className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
-              title="Download all Ahrefs reports and per-issue affected URL CSVs in one ZIP"
+              aria-disabled={!canExport}
+              className={`inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                canExport
+                  ? "bg-blue-700 hover:bg-blue-800 text-white cursor-pointer"
+                  : "bg-slate-200 text-slate-600 hover:bg-slate-300/80 cursor-not-allowed"
+              }`}
+              title={!canExport ? exportTooltip : "Download all Ahrefs reports and per-issue affected URL CSVs in one ZIP"}
             >
-              <FolderArchive className="w-3.5 h-3.5" />
+              {!canExport ? <Lock className="w-3.5 h-3.5" /> : <FolderArchive className="w-3.5 h-3.5" />}
               Export All ZIP
             </button>
           </div>

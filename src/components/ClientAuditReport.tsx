@@ -14,10 +14,13 @@ import {
   Layers,
   ListChecks,
   Loader2,
+  Lock,
   Sparkles,
   Wrench,
   Zap,
 } from "lucide-react";
+import { getAuthHeaders } from "@/lib/platformApi";
+import { assertCanExport, requestExportUpgrade, useExportAccess } from "@/lib/exportAccess";
 import {
   type AuditIssuePriority,
   type AuditResult,
@@ -220,13 +223,17 @@ export function ClientAuditReport({
     });
   }, [report.detailedFindings, quickWinsOnly, findingFilter, priorityFilter, areaFilter]);
 
+  const { canExport, tooltip: exportTooltip } = useExportAccess();
+
   const handleDownloadPdf = async () => {
+    if (!assertCanExport()) return;
     setExportingPdf(true);
     setPdfError(null);
     try {
+      const authHeaders = await getAuthHeaders();
       const response = await fetch("/functions/v1/generate-pdf", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { ...authHeaders, "Content-Type": "application/json" },
         body: JSON.stringify({
           domain: report.domain,
           businessName: report.businessName,
@@ -238,16 +245,36 @@ export function ClientAuditReport({
         }),
       });
       const data = await response.json();
+      if (response.status === 403) {
+        requestExportUpgrade(data?.error);
+        setPdfError(data?.error || "Upgrade to a Paid Plan to download PDF reports.");
+        return;
+      }
       if (!response.ok || !data?.downloadUrl) {
         throw new Error(data?.error || `PDF export failed (${response.status})`);
       }
+
+      // Fetch PDF bytes with Authorization header so server enforces RBAC on GET too
+      const pdfRes = await fetch(data.downloadUrl, { headers: authHeaders });
+      if (pdfRes.status === 403) {
+        const errData = (await pdfRes.json().catch(() => ({}))) as { error?: string };
+        requestExportUpgrade(errData?.error);
+        setPdfError(errData?.error || "Upgrade to a Paid Plan to download PDF reports.");
+        return;
+      }
+      if (!pdfRes.ok) {
+        throw new Error(`PDF download failed (${pdfRes.status})`);
+      }
+      const pdfBlob = await pdfRes.blob();
+      const objectUrl = URL.createObjectURL(pdfBlob);
       const link = document.createElement("a");
-      link.href = data.downloadUrl;
+      link.href = objectUrl;
       link.download = `${(report.domain || "audit-report").replace(/[^a-zA-Z0-9.-]/g, "-")}.pdf`;
       link.rel = "noopener noreferrer";
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+      URL.revokeObjectURL(objectUrl);
     } catch (err) {
       setPdfError(err instanceof Error ? err.message : "Failed to generate client PDF report.");
     } finally {
@@ -291,9 +318,21 @@ export function ClientAuditReport({
             <button
               onClick={handleDownloadPdf}
               disabled={exportingPdf}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white shadow-xs transition-colors"
+              aria-disabled={!canExport}
+              title={!canExport ? exportTooltip : "Generate and download Client PDF Audit Report"}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold shadow-xs transition-colors ${
+                canExport
+                  ? "bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white cursor-pointer"
+                  : "bg-slate-200 text-slate-600 hover:bg-slate-300/80 cursor-not-allowed"
+              }`}
             >
-              {exportingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+              {exportingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : !canExport ? (
+                <Lock className="w-3.5 h-3.5" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
               {exportingPdf ? "Generating Client PDF..." : "Download Client Audit PDF"}
             </button>
           </div>

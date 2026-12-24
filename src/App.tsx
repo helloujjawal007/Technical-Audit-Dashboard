@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, lazy, Suspense } from "react";
-import { AlertCircle, Loader2, History, Ghost, BarChart3, ArrowLeft, CheckCircle2, ArrowRight } from "lucide-react";
+import { AlertCircle, Loader2, History, Ghost, BarChart3, ArrowLeft, CheckCircle2, ArrowRight, ShieldAlert, KeyRound, Copy, Check } from "lucide-react";
 import { supabase, HISTORY_SUMMARY_COLUMNS } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import { ROLE_LABELS } from "@/lib/admin";
@@ -12,6 +12,8 @@ import { AuditHistoryView } from "@/components/AuditHistoryView";
 import { ResultsView } from "@/components/ResultsView";
 import { CrawlResultsView } from "@/components/CrawlResultsView";
 import { CreditDisplay } from "@/components/CreditDisplay";
+import { UpgradeBanner } from "@/components/UpgradeBanner";
+import { ExportUpgradeModal } from "@/components/ExportUpgradeModal";
 import { CrmSidebar } from "@/components/layout/CrmSidebar";
 import { CrmTopBar } from "@/components/layout/CrmTopBar";
 import { type NavPage, getNavItem } from "@/config/navigation";
@@ -26,6 +28,14 @@ import {
 import { getCreditUsage, getAllCreditUsage, recordCreditUsage, canStartAudit, getGuestCreditUsage, recordGuestCreditUsage, canStartGuestAudit } from "@/lib/credits";
 import { scoreColor, type AuditResult, type AuditRow, type AuditMode, type AuditDepth, type CrawlPageResult, type CustomExtractionFields } from "@/types";
 import { getStoredSelectedSuites, setStoredSelectedSuites, setStoredAuditSuite, type AuditSuite } from "@/components/SuiteSwitcher";
+import {
+  platformApi,
+  getAuthHeaders,
+  setPlatformSessionToken,
+  type CountryCode,
+  type PlatformAccountView,
+} from "@/lib/platformApi";
+import { setExportAccessState } from "@/lib/exportAccess";
 
 // Code-split heavy modals and secondary views for optimal initial bundle & load time
 const AuthPage = lazy(() => import("@/components/AuthPage").then((m) => ({ default: m.AuthPage })));
@@ -34,6 +44,35 @@ const StealthQueueModal = lazy(() => import("@/components/StealthQueueModal").th
 const AccountModal = lazy(() => import("@/components/AccountModal").then((m) => ({ default: m.AccountModal })));
 const OdJobsView = lazy(() => import("@/components/OdJobsView").then((m) => ({ default: m.OdJobsView })));
 const SuperCustomPages = lazy(() => import("@/components/SuperCustomPages").then((m) => ({ default: m.SuperCustomPages })));
+const PricingBillingView = lazy(() => import("@/components/PricingBillingView").then((m) => ({ default: m.PricingBillingView })));
+const AccountSubscriptionPanel = lazy(() => import("@/components/AccountSubscriptionPanel").then((m) => ({ default: m.AccountSubscriptionPanel })));
+const AdminTeamView = lazy(() => import("@/components/AdminTeamView").then((m) => ({ default: m.AdminTeamView })));
+const SuperAdminDashboardView = lazy(() => import("@/components/SuperAdminDashboardView").then((m) => ({ default: m.SuperAdminDashboardView })));
+
+const VALID_NAV_PAGES: NavPage[] = [
+  "audit",
+  "history",
+  "site-dashboard",
+  "sitemap",
+  "redirects",
+  "meta",
+  "super-custom",
+  "od-jobs",
+  "pricing",
+  "account",
+  "team",
+  "super-admin",
+];
+
+function parseInitialNavFromUrl(): NavPage {
+  if (typeof window === "undefined") return "audit";
+  const params = new URLSearchParams(window.location.search);
+  const qp = (params.get("page") || params.get("view") || "").trim().toLowerCase() as NavPage;
+  if (VALID_NAV_PAGES.includes(qp)) return qp;
+  const pathSeg = window.location.pathname.replace(/^\/+|\/+$/g, "").toLowerCase() as NavPage;
+  if (VALID_NAV_PAGES.includes(pathSeg)) return pathSeg;
+  return "audit";
+}
 
 function normalizeUrl(raw: string): string {
   let u = raw.trim();
@@ -69,22 +108,41 @@ function App() {
     notifyPasswordResetSuccess,
   } = useAuth();
 
-  const isSuperAdmin = effectiveRole === "super_admin";
-  const isAdmin = effectiveRole === "admin" || isSuperAdmin;
+  // Platform subscription / unique login-key session state
+  const [platformAccount, setPlatformAccount] = useState<PlatformAccountView | null>(null);
+  const [detectedCountry, setDetectedCountry] = useState<CountryCode>("US");
+  const [currentVersion, setCurrentVersion] = useState<string>("v1.1.0");
+  const [guestFreeLimit, setGuestFreeLimit] = useState<number>(5);
+  const [oneTimeKeyInfo, setOneTimeKeyInfo] = useState<{
+    loginKey?: string;
+    migratedCredits?: number;
+    migratedHistoryEntries?: number;
+  } | null>(null);
+  const [copiedOneTimeKey, setCopiedOneTimeKey] = useState(false);
 
-  const [activeNav, setActiveNav] = useState<NavPage>("audit");
+  const effectiveAppRole = !user && platformAccount ? platformAccount.role : effectiveRole;
+  const isSuperAdmin = effectiveAppRole === "super_admin";
+  const isAdmin = effectiveAppRole === "admin" || isSuperAdmin;
+
+  const [activeNav, setActiveNav] = useState<NavPage>(() => parseInitialNavFromUrl());
+  const [accessDeniedNav, setAccessDeniedNav] = useState<NavPage | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Guard: Admin-only pages redirect to Audit Studio for non-admins; History redirects to Audit Studio for guests.
+  // Strict RBAC guard: Super Admin-only pages show 403 block on direct URL access; Admin/Guest guards redirect cleanly.
   useEffect(() => {
     const navMeta = getNavItem(activeNav);
-    if (navMeta.adminOnly && !isAdmin) {
+    if (navMeta.superAdminOnly && !isSuperAdmin) {
+      setAccessDeniedNav(activeNav);
+    } else if (navMeta.adminOnly && !isAdmin) {
+      setAccessDeniedNav(activeNav);
+    } else if (navMeta.hideForGuest && !user && !platformAccount && guest) {
+      setAccessDeniedNav(null);
       setActiveNav("audit");
-    } else if (navMeta.hideForGuest && !user && guest) {
-      setActiveNav("audit");
+    } else {
+      setAccessDeniedNav(null);
     }
-  }, [isAdmin, activeNav, user, guest]);
+  }, [isSuperAdmin, isAdmin, activeNav, user, platformAccount, guest]);
   const [audits, setAudits] = useState<AuditRow[]>([]);
   const [selected, setSelected] = useState<AuditRow | null>(null);
   const [result, setResult] = useState<AuditResult | null>(null);
@@ -139,10 +197,82 @@ function App() {
     }
   }, [isMagicLinkRedirect, user, clearMagicLinkRedirect]);
 
+  // Bootstrap regional pricing, version info, and guest quota from backend
   useEffect(() => {
+    let active = true;
+    platformApi
+      .bootstrap()
+      .then((boot) => {
+        if (!active) return;
+        setDetectedCountry(boot.country);
+        setCurrentVersion(boot.version.current);
+        if (boot.pricing?.limits?.guestCredits) {
+          setGuestFreeLimit(boot.pricing.limits.guestCredits);
+        }
+        if (boot.guest && !user && !platformAccount) {
+          setGuestCredits(boot.guest.creditsRemaining);
+        }
+      })
+      .catch(() => {
+        // non-fatal offline fallback
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, platformAccount]);
+
+  // Sync Supabase user into platform account DB & auto-migrate eligible guest credits
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    platformApi
+      .syncSupabaseAccount()
+      .then((res) => {
+        if (!active) return;
+        setPlatformAccount(res.account);
+        if (res.migratedCredits > 0) {
+          setOneTimeKeyInfo({
+            migratedCredits: res.migratedCredits,
+            migratedHistoryEntries: res.migratedHistoryEntries,
+          });
+        }
+      })
+      .catch(() => {
+        // ignore if backend unreachable
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  // Sync centralized export/download permission state across all tools & download utilities
+  useEffect(() => {
+    const canExport =
+      isSuperAdmin ||
+      Boolean(platformAccount && (platformAccount.canExport ?? platformAccount.hasActivePaidAccess));
+    const isExpired = Boolean(platformAccount && platformAccount.subscription.status === "expired");
+    const isGuestSession = Boolean(!user && !platformAccount && guest);
+    setExportAccessState({
+      allowed: canExport,
+      isExpired,
+      isGuest: isGuestSession,
+      onUpgrade: () => {
+        setAccessDeniedNav(null);
+        setActiveNav("pricing");
+      },
+    });
+  }, [isSuperAdmin, platformAccount, user, guest]);
+
+  // Poll OD Queue count ONLY for Super Admin with verified Authorization header
+  useEffect(() => {
+    if (!isSuperAdmin) {
+      setOdActiveCount(0);
+      return;
+    }
     const checkOd = async () => {
       try {
-        const res = await fetch("/api/od/jobs");
+        const headers = await getAuthHeaders();
+        const res = await fetch("/api/od/jobs", { headers });
         if (res.ok) {
           const data = await res.json();
           if (data.stats) {
@@ -156,7 +286,7 @@ function App() {
     checkOd();
     const interval = setInterval(checkOd, 4000);
     return () => clearInterval(interval);
-  }, []);
+  }, [isSuperAdmin]);
 
   useEffect(() => {
     initStealthBackgroundWorker();
@@ -269,6 +399,15 @@ function App() {
         setCreditError(null);
         return { allowed: true };
       }
+      if (platformAccount) {
+        if (platformAccount.credits.remaining <= 0) {
+          const msg = "Your daily credits are exhausted. Upgrade your plan to continue running audits.";
+          setCreditError(msg);
+          return { allowed: false, message: msg };
+        }
+        setCreditError(null);
+        return { allowed: true };
+      }
       if (guest) {
         const check = await canStartGuestAudit(guest.ipKey);
         if (!check.allowed) {
@@ -280,14 +419,37 @@ function App() {
       }
       return { allowed: false, message: "Please sign in to run this tool." };
     },
-    [user, guest, effectiveRole]
+    [user, platformAccount, guest, effectiveRole]
   );
+
+  const consumePlatformCredit = useCallback(async (action: string) => {
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch("/api/platform/account/consume", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ action, credits: 1 }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { account?: PlatformAccountView };
+        if (data.account) setPlatformAccount(data.account);
+      }
+    } catch {
+      // non-fatal sync
+    }
+  }, []);
 
   const consumeToolCredit = useCallback(
     async (actionType: AuditMode = "single"): Promise<{ allowed: boolean; message?: string }> => {
       if (user) {
         await recordCreditUsage(user.id, actionType, 1);
         await refreshCreditUsage();
+        if (platformAccount) await consumePlatformCredit(actionType);
+        setCreditError(null);
+        return { allowed: true };
+      }
+      if (platformAccount) {
+        await consumePlatformCredit(actionType);
         setCreditError(null);
         return { allowed: true };
       }
@@ -300,7 +462,7 @@ function App() {
       }
       return { allowed: false, message: "Please sign in to run this tool." };
     },
-    [user, guest, refreshCreditUsage]
+    [user, platformAccount, guest, refreshCreditUsage, consumePlatformCredit]
   );
 
   useEffect(() => {
@@ -332,12 +494,17 @@ function App() {
       setStoredSelectedSuites(selectedSuites);
       setStoredAuditSuite(selectedSuites[0]);
     }
-    // Check credits — user or guest
+    // Check credits — user, platform login-key account, or guest
     if (user) {
       const usage = await getCreditUsage(user.id, mode, effectiveRole);
       const check = canStartAudit(usage);
       if (!check.allowed) {
         setCreditError(check.message || "Credit limit reached.");
+        return;
+      }
+    } else if (platformAccount) {
+      if (platformAccount.credits.remaining <= 0) {
+        setCreditError("Your daily credits are exhausted. Upgrade your plan to continue running audits.");
         return;
       }
     } else if (guest) {
@@ -463,6 +630,9 @@ function App() {
     if (user) {
       await recordCreditUsage(user.id, mode, 1);
       await refreshCreditUsage();
+      if (platformAccount) await consumePlatformCredit(mode);
+    } else if (platformAccount) {
+      await consumePlatformCredit(mode);
     } else if (guest) {
       await recordGuestCreditUsage(guest.ipKey);
       const updated = await getGuestCreditUsage(guest.ipKey);
@@ -994,7 +1164,7 @@ function App() {
     );
   }
 
-  if (isRecovery || (!user && !guest)) {
+  if (isRecovery || (!user && !platformAccount && !guest)) {
     return (
       <Suspense
         fallback={
@@ -1006,6 +1176,14 @@ function App() {
         <AuthPage
           onGuestLogin={signInAsGuest}
           onSelectLoginRole={setLoginRole}
+          detectedCountry={detectedCountry}
+          onPlatformSession={(token, account, meta) => {
+            setPlatformSessionToken(token);
+            setPlatformAccount(account);
+            if (meta?.loginKey || (meta?.migratedCredits && meta.migratedCredits > 0)) {
+              setOneTimeKeyInfo(meta);
+            }
+          }}
           isRecoveryMode={isRecovery}
           onRecoveryComplete={clearRecovery}
           onPasswordResetSuccess={notifyPasswordResetSuccess}
@@ -1016,8 +1194,39 @@ function App() {
     );
   }
 
-  const userName = user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Guest";
-  const isGuest = Boolean(!user && guest);
+  const userName =
+    user?.user_metadata?.full_name ||
+    platformAccount?.fullName ||
+    user?.email?.split("@")[0] ||
+    platformAccount?.email?.split("@")[0] ||
+    "Guest";
+  const displayEmail = user?.email || platformAccount?.email || null;
+  const isGuest = Boolean(!user && !platformAccount && guest);
+  const handleSignOutAll = async () => {
+    setPlatformSessionToken(null);
+    setPlatformAccount(null);
+    setOneTimeKeyInfo(null);
+    if (user) {
+      await signOut();
+    }
+  };
+  const showUpgradeBanner =
+    !isSuperAdmin &&
+    (isGuest ||
+      !platformAccount ||
+      !platformAccount.hasActivePaidAccess ||
+      platformAccount.credits.remaining <= 0);
+  const bannerRemaining = isGuest
+    ? guestCredits
+    : platformAccount
+    ? platformAccount.credits.remaining
+    : null;
+  const bannerLimit = isGuest
+    ? guestFreeLimit
+    : platformAccount
+    ? platformAccount.credits.dailyLimit
+    : 10;
+  const bannerExpired = Boolean(platformAccount && platformAccount.subscription.status === "expired");
 
   return (
     <div className="min-h-screen bg-slate-50 flex font-sans">
@@ -1029,21 +1238,22 @@ function App() {
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         userName={userName}
-        userEmail={user?.email || null}
+        userEmail={displayEmail}
         isGuest={isGuest}
         isAdmin={isAdmin}
-        roleLabel={ROLE_LABELS[effectiveRole]}
+        isSuperAdmin={isSuperAdmin}
+        roleLabel={ROLE_LABELS[effectiveAppRole]}
         guestCredits={guestCredits}
         auditCount={audits.length}
         odActiveCount={odActiveCount}
         stealthActiveCount={stealthActiveCount}
         onOpenAccount={() => {
-          setInitialPromptSetPassword(false);
-          setShowAccountModal(true);
+          setActiveNav("account");
         }}
         onOpenStealthQueue={() => setStealthQueueOpen(true)}
-        onSignOut={signOut}
+        onSignOut={handleSignOutAll}
         onExitGuest={exitGuest}
+        appVersion={currentVersion}
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
@@ -1051,7 +1261,7 @@ function App() {
           activeNav={activeNav}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onNewAudit={() => setActiveNav("audit")}
-          isAdmin={isAdmin}
+          isSuperAdmin={isSuperAdmin}
           odActiveCount={odActiveCount}
           stealthActiveCount={stealthActiveCount}
           onOpenOdJobs={() => setActiveNav("od-jobs")}
@@ -1091,8 +1301,90 @@ function App() {
             </div>
           )}
 
+          <UpgradeBanner
+            visible={showUpgradeBanner && activeNav !== "pricing"}
+            isGuest={isGuest}
+            remainingCredits={bannerRemaining}
+            limitCredits={bannerLimit}
+            isExpired={bannerExpired}
+            onUpgrade={() => setActiveNav("pricing")}
+          />
+
+          {oneTimeKeyInfo && (
+            <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 space-y-2 text-xs">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2 font-bold">
+                  <KeyRound className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>
+                    {oneTimeKeyInfo.loginKey
+                      ? "Save Your Unique Login Key (shown once)"
+                      : "Guest Credits Migrated Successfully"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOneTimeKeyInfo(null)}
+                  className="text-xs font-semibold text-amber-800 hover:underline cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+              {oneTimeKeyInfo.migratedCredits && oneTimeKeyInfo.migratedCredits > 0 ? (
+                <p>
+                  {oneTimeKeyInfo.migratedCredits} remaining guest credits
+                  {oneTimeKeyInfo.migratedHistoryEntries
+                    ? ` and ${oneTimeKeyInfo.migratedHistoryEntries} usage records`
+                    : ""}{" "}
+                  have been migrated to your account.
+                </p>
+              ) : null}
+              {oneTimeKeyInfo.loginKey && (
+                <div className="flex items-center gap-2 bg-white border border-amber-300 rounded-lg px-3 py-2 font-mono">
+                  <span className="truncate flex-1 select-all">{oneTimeKeyInfo.loginKey}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(oneTimeKeyInfo.loginKey || "");
+                      setCopiedOneTimeKey(true);
+                      setTimeout(() => setCopiedOneTimeKey(false), 1800);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-900 text-white text-[11px] font-sans font-semibold cursor-pointer"
+                  >
+                    {copiedOneTimeKey ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    {copiedOneTimeKey ? "Copied" : "Copy"}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 403 Unauthorized screen for direct URL access to restricted routes */}
+          {accessDeniedNav && (
+            <div className="bg-white rounded-2xl border border-rose-200 p-10 text-center space-y-3 shadow-2xs">
+              <div className="w-12 h-12 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 mx-auto flex items-center justify-center">
+                <ShieldAlert className="w-6 h-6" />
+              </div>
+              <h2 className="text-lg font-extrabold text-slate-900">403 — Access Restricted</h2>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                The section <strong>{getNavItem(accessDeniedNav).label}</strong> is restricted to authorized{" "}
+                {getNavItem(accessDeniedNav).superAdminOnly ? "Super Admin" : "Admin"} accounts and protected by server-side permissions.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setAccessDeniedNav(null);
+                  setActiveNav("audit");
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Return to Audit Studio
+              </button>
+            </div>
+          )}
+
           {/* CRM Audit History Table */}
-          {activeNav === "history" && !isGuest && (
+          {!accessDeniedNav && activeNav === "history" && !isGuest && (
             <AuditHistoryView
               audits={audits}
               loading={loadingHistory}
@@ -1162,8 +1454,8 @@ function App() {
             </div>
           )}
 
-          {/* Super Custom Pages Mode */}
-          {activeNav === "super-custom" && (
+          {/* Super Custom Pages Mode (Super Admin Only) */}
+          {!accessDeniedNav && activeNav === "super-custom" && isSuperAdmin && (
             <Suspense
               fallback={
                 <div className="flex items-center justify-center py-24">
@@ -1179,7 +1471,7 @@ function App() {
           )}
 
           {/* OD Queue Mode (Super Admin Only) */}
-          {activeNav === "od-jobs" && isAdmin && (
+          {!accessDeniedNav && activeNav === "od-jobs" && isSuperAdmin && (
             <Suspense
               fallback={
                 <div className="flex items-center justify-center py-24">
@@ -1192,7 +1484,7 @@ function App() {
           )}
 
           {/* Site Accounts / Dashboard Mode (Super Admin Only) */}
-          {activeNav === "site-dashboard" && isAdmin && (
+          {!accessDeniedNav && activeNav === "site-dashboard" && isSuperAdmin && (
             <Suspense
               fallback={
                 <div className="flex items-center justify-center py-24">
@@ -1217,8 +1509,76 @@ function App() {
             </Suspense>
           )}
 
+          {/* Subscription Pricing & Billing (INR / USD + Stripe & UPI QR) */}
+          {!accessDeniedNav && activeNav === "pricing" && (
+            <Suspense
+              fallback={
+                <div className="flex items-center justify-center py-24">
+                  <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+                </div>
+              }
+            >
+              <PricingBillingView
+                account={platformAccount}
+                isGuest={isGuest}
+                detectedCountry={detectedCountry}
+                onCountryChange={(c) => setDetectedCountry(c)}
+                onAccountUpdated={(acct) => setPlatformAccount(acct)}
+                onRequestSignIn={() => {
+                  exitGuest();
+                }}
+              />
+            </Suspense>
+          )}
+
+          {/* Account, Credits, Usage History & Unique Login Key */}
+          {!accessDeniedNav && activeNav === "account" && !isGuest && (
+            <Suspense
+              fallback={
+                <div className="flex items-center justify-center py-24">
+                  <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+                </div>
+              }
+            >
+              <AccountSubscriptionPanel
+                onGoToPricing={() => setActiveNav("pricing")}
+                onAccountLoaded={(acct) => setPlatformAccount(acct)}
+              />
+            </Suspense>
+          )}
+
+          {/* Admin Team Management (Max 5 Active Users) */}
+          {!accessDeniedNav && activeNav === "team" && isAdmin && !isGuest && (
+            <Suspense
+              fallback={
+                <div className="flex items-center justify-center py-24">
+                  <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+                </div>
+              }
+            >
+              <AdminTeamView onGoToPricing={() => setActiveNav("pricing")} />
+            </Suspense>
+          )}
+
+          {/* Super Admin Platform Console */}
+          {!accessDeniedNav && activeNav === "super-admin" && isSuperAdmin && (
+            <Suspense
+              fallback={
+                <div className="flex items-center justify-center py-24">
+                  <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+                </div>
+              }
+            >
+              <SuperAdminDashboardView
+                onVersionUpdated={(cur) => {
+                  setCurrentVersion(cur);
+                }}
+              />
+            </Suspense>
+          )}
+
           {/* Primary Audit Studio */}
-          {activeNav === "audit" && (
+          {!accessDeniedNav && activeNav === "audit" && (
             <div className="space-y-6">
               <section className="grid grid-cols-1 xl:grid-cols-[1fr_320px] gap-6">
                 {/* Audit Launch Card */}
@@ -1379,7 +1739,7 @@ function App() {
                     paused={paused}
                     totalDiscoveredUrls={crawlTotalDiscovered || undefined}
                     selectedSuites={activeSuites}
-                    onOpenStealthQueue={isAdmin ? () => setStealthQueueOpen(true) : undefined}
+                    onOpenStealthQueue={isSuperAdmin ? () => setStealthQueueOpen(true) : undefined}
                   />
                 ) : result && selected ? (
                   <ResultsView
@@ -1388,7 +1748,7 @@ function App() {
                     auditId={selected.id}
                     selectedSuites={activeSuites}
                     onDelete={() => handleDelete(selected.id)}
-                    onCreateSiteDashboard={isAdmin ? () => setActiveNav("site-dashboard") : undefined}
+                    onCreateSiteDashboard={isSuperAdmin ? () => setActiveNav("site-dashboard") : undefined}
                   />
                 ) : error ? (
                   <div className="flex flex-col items-center justify-center py-20 text-center animate-fade-in">
@@ -1439,6 +1799,9 @@ function App() {
           />
         </Suspense>
       )}
+
+      {/* Upgrade prompt modal for locked downloads/exports */}
+      <ExportUpgradeModal />
     </div>
   );
 }

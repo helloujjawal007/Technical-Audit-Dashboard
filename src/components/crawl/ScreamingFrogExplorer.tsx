@@ -3,8 +3,9 @@ import {
   Search, Download, Columns3, ArrowUpDown, ArrowUp, ArrowDown,
   ExternalLink, AlertCircle, AlertTriangle, Info,
   CheckCircle2, Wrench, FileSpreadsheet, Layers, Globe,
-  ChevronDown, ChevronRight, Copy, Check, ListFilter, FolderArchive
+  ChevronDown, ChevronRight, Copy, Check, ListFilter, FolderArchive, Lock
 } from "lucide-react";
+import { useExportAccess } from "@/lib/exportAccess";
 import type { CrawlPageResult } from "@/types";
 import { CATEGORY_META } from "@/types";
 import { SCREAMING_FROG_CATEGORIES, getIssueCatalogEntry, normalizeH1Check, type ScreamingFrogCategory } from "@/lib/issueCatalog";
@@ -91,6 +92,7 @@ const ROW_HEIGHT = 40;
 const VISIBLE_WINDOW = 40;
 
 export function ScreamingFrogExplorer({ pages, baseUrl }: ScreamingFrogExplorerProps) {
+  const { canExport, tooltip: exportTooltip } = useExportAccess();
   const [selectedCategory, setSelectedCategory] = useState<ScreamingFrogCategory>("Internal");
   const [searchQuery, setSearchQuery] = useState("");
   const [indexabilityFilter, setIndexabilityFilter] = useState<"all" | "Indexable" | "Non-Indexable">("all");
@@ -664,9 +666,15 @@ export function ScreamingFrogExplorer({ pages, baseUrl }: ScreamingFrogExplorerP
                   generateSfTabCsv(filteredPages, selectedCategory)
                 )
               }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer"
+              aria-disabled={!canExport}
+              title={!canExport ? exportTooltip : "Export current tab CSV"}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold ${
+                canExport
+                  ? "bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer"
+                  : "bg-slate-200 text-slate-600 hover:bg-slate-300/80 cursor-not-allowed"
+              }`}
             >
-              <Download className="w-3.5 h-3.5" />
+              {!canExport ? <Lock className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
               Export Tab CSV
             </button>
 
@@ -675,10 +683,15 @@ export function ScreamingFrogExplorer({ pages, baseUrl }: ScreamingFrogExplorerP
               type="button"
               onClick={() => exportScreamingFrogZip(completedPages, baseUrl)}
               disabled={completedPages.length === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
-              title="Download all Screaming Frog tabs, reports, and per-issue affected URL CSVs in one ZIP"
+              aria-disabled={!canExport}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold disabled:opacity-50 ${
+                canExport
+                  ? "bg-slate-900 hover:bg-slate-800 text-white cursor-pointer"
+                  : "bg-slate-200 text-slate-600 hover:bg-slate-300/80 cursor-not-allowed"
+              }`}
+              title={!canExport ? exportTooltip : "Download all Screaming Frog tabs, reports, and per-issue affected URL CSVs in one ZIP"}
             >
-              <FolderArchive className="w-3.5 h-3.5" />
+              {!canExport ? <Lock className="w-3.5 h-3.5" /> : <FolderArchive className="w-3.5 h-3.5" />}
               Export All ZIP
             </button>
 
@@ -687,9 +700,15 @@ export function ScreamingFrogExplorer({ pages, baseUrl }: ScreamingFrogExplorerP
               <button
                 type="button"
                 onClick={() => setShowExportMenu((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold cursor-pointer"
+                aria-disabled={!canExport}
+                title={!canExport ? exportTooltip : "Open reports export menu"}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold ${
+                  canExport
+                    ? "border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 cursor-pointer"
+                    : "border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed"
+                }`}
               >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
+                {!canExport ? <Lock className="w-3.5 h-3.5" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
                 Reports
               </button>
               {showExportMenu && (

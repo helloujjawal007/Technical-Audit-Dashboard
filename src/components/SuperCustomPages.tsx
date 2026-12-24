@@ -22,6 +22,7 @@ import {
   generateSingleIssueUrlsCsv,
   type WorkbookSheet,
 } from "@/lib/csv";
+import { getAuthHeaders } from "@/lib/platformApi";
 
 interface SuperCustomAffectedUrl {
   url: string;
@@ -98,9 +99,10 @@ export function SuperCustomPages({ onCheckCredit, onConsumeCredit }: SuperCustom
         }
       }
 
+      const authHeaders = await getAuthHeaders();
       const res = await fetch("/api/super-custom-audit", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { ...authHeaders, "Content-Type": "application/json" },
         body: JSON.stringify({ url: targetUrl.trim(), maxPages }),
       });
       const data = (await res.json()) as SuperCustomAuditResult;

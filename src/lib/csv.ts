@@ -1,6 +1,7 @@
 import type { AuditResult, CrawlPageResult, InternalLinkStatus } from "../types.js";
 import { getIssueCatalogEntry } from "./issueCatalog.js";
 import { generateXlsxBytes } from "./xlsx.js";
+import { assertCanExport } from "./exportAccess.js";
 
 const UTF8_BOM = "\uFEFF";
 
@@ -192,6 +193,7 @@ export function generateRedirectedInternalLinksCsv(pages: CrawlPageResult[]): st
 }
 
 export function downloadCsv(filename: string, csv: string): void {
+  if (!assertCanExport()) return;
   const safeCsv = withBom(csv);
   const blob = new Blob([safeCsv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
@@ -205,6 +207,7 @@ export function downloadCsv(filename: string, csv: string): void {
 }
 
 export function downloadExcel(filename: string, rows: string[][]): void {
+  if (!assertCanExport()) return;
   const escapeHtml = (value: string): string => {
     const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
     return safe
@@ -441,6 +444,7 @@ export function generateMultiTabWorkbookXml(sheets: WorkbookSheet[]): string {
 }
 
 export function downloadMultiTabWorkbook(filename: string, sheets: WorkbookSheet[]): void {
+  if (!assertCanExport()) return;
   const bytes = generateXlsxBytes(sheets);
   const safeName = filename.endsWith(".xlsx") ? filename : filename.replace(/\.[^.]+$/, "") + ".xlsx";
   const blob = new Blob([bytes.buffer as ArrayBuffer], {

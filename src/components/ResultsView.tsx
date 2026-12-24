@@ -10,7 +10,9 @@ import {
   ListChecks,
   FileText,
   ClipboardList,
+  Lock,
 } from "lucide-react";
+import { assertCanExport, useExportAccess } from "@/lib/exportAccess";
 import { Checklist } from "@/components/Checklist";
 import { SocialPreviewCard } from "@/components/SocialPreviewCard";
 import { FileViewer } from "@/components/FileViewer";
@@ -440,7 +442,10 @@ function HeadersView({ headers }: { headers?: Record<string, string> }) {
 }
 
 function CustomAuditPanel({ data }: { data: CustomAuditData }) {
+  const { canExport, tooltip: exportTooltip } = useExportAccess();
+
   const downloadCsv = (filename: string, headers: string[], rows: (string | number | null)[][]) => {
+    if (!assertCanExport()) return;
     const escape = (val: string | number | null) => `"${String(val ?? "").replace(/"/g, '""')}"`;
     const csv = [headers, ...rows].map((row) => row.map(escape).join(",")).join("\n");
     const link = document.createElement("a");
@@ -465,8 +470,13 @@ function CustomAuditPanel({ data }: { data: CustomAuditData }) {
           <button
             type="button"
             onClick={() => downloadCsv(filename, headers, rows)}
-            className="text-xs font-bold text-indigo-600 hover:text-indigo-800"
+            aria-disabled={!canExport}
+            title={!canExport ? exportTooltip : "Download CSV"}
+            className={`inline-flex items-center gap-1 text-xs font-bold ${
+              canExport ? "text-indigo-600 hover:text-indigo-800 cursor-pointer" : "text-slate-400 cursor-not-allowed"
+            }`}
           >
+            {!canExport && <Lock className="w-3 h-3" />}
             Export CSV
           </button>
           <span className="text-[10px] font-black text-slate-600 bg-slate-200/80 rounded-full px-2 py-0.5">

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { supabase, supabaseAnonKey } from "@/lib/supabase";
+import { getAuthHeaders } from "@/lib/platformApi";
+import { assertCanExport, requestExportUpgrade } from "@/lib/exportAccess";
 import {
   RefreshCw,
   Send,
@@ -37,6 +38,7 @@ export function OdJobsView() {
   const [filter, setFilter] = useState<FilterTab>("all");
   const [search, setSearch] = useState("");
   const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
+  const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
   const [selectedTakeawaysJob, setSelectedTakeawaysJob] = useState<OdJob | null>(null);
   const [showTestModal, setShowTestModal] = useState(false);
   const [copiedPayload, setCopiedPayload] = useState(false);
@@ -49,23 +51,49 @@ export function OdJobsView() {
   const [submittingTest, setSubmittingTest] = useState(false);
   const [testStatusMsg, setTestStatusMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  // Helper for UI requests: Uses Anon Key or user session token. Never exposes shared secret.
+  // Helper for UI requests: uses verified platform login-key token or Supabase user JWT.
   const getUiAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
-    const headers: Record<string, string> = {};
-    if (supabaseAnonKey) {
-      headers["apikey"] = supabaseAnonKey;
-      headers["Authorization"] = `Bearer ${supabaseAnonKey}`;
-    }
-    try {
-      const { data } = await supabase.auth.getSession();
-      if (data?.session?.access_token) {
-        headers["Authorization"] = `Bearer ${data.session.access_token}`;
-      }
-    } catch {
-      // fallback to anonKey
-    }
-    return headers;
+    return await getAuthHeaders();
   }, []);
+
+  const handleDownloadPdf = useCallback(
+    async (job: OdJob) => {
+      if (!job.pdfPath) return;
+      if (!assertCanExport("Upgrade to a paid plan to download PDF audit reports.")) return;
+      setDownloadingPdfId(job.id);
+      try {
+        const authHeaders = await getUiAuthHeaders();
+        const res = await fetch(
+          `/functions/v1/generate-pdf?path=${encodeURIComponent(job.pdfPath)}`,
+          { headers: authHeaders }
+        );
+        if (res.status === 403) {
+          const payload = await res.json().catch(() => ({}));
+          requestExportUpgrade(
+            payload?.error || "Upgrade to a paid plan to download PDF audit reports."
+          );
+          return;
+        }
+        if (!res.ok) {
+          throw new Error(`Download failed (${res.status})`);
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = job.pdfName || "audit.pdf";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (err) {
+        console.error("Failed to download OD job PDF:", err);
+      } finally {
+        setDownloadingPdfId(null);
+      }
+    },
+    [getUiAuthHeaders]
+  );
 
   const fetchJobs = useCallback(async (isSilent = false) => {
     if (!isSilent) setRefreshing(true);
@@ -488,16 +516,15 @@ export function OdJobsView() {
 
                     {/* View / Download PDF */}
                     {job.pdfPath && (
-                      <a
-                        href={`/functions/v1/generate-pdf?path=${encodeURIComponent(job.pdfPath)}`}
-                        download={job.pdfName || "audit.pdf"}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 hover:bg-slate-100 border border-slate-200 shadow-xs transition-colors"
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadPdf(job)}
+                        disabled={downloadingPdfId === job.id}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 hover:bg-slate-100 border border-slate-200 shadow-xs transition-colors cursor-pointer disabled:opacity-50"
                       >
                         <FileText className="w-3.5 h-3.5 text-teal-600" />
-                        PDF Report
-                      </a>
+                        {downloadingPdfId === job.id ? "Downloading..." : "PDF Report"}
+                      </button>
                     )}
 
                     {/* Retry Callback Button (Prominent when undelivered) */}

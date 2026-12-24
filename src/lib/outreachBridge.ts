@@ -1,4 +1,6 @@
 import type { AuditResult } from "@/types";
+import { getAuthHeaders } from "@/lib/platformApi";
+import { assertCanExport, requestExportUpgrade } from "@/lib/exportAccess";
 
 export interface OutreachLeadPayload {
   business_name: string;
@@ -104,12 +106,21 @@ export async function generateAuditPdf(options: {
   result: Partial<AuditResult>;
   takeaways?: string;
 }): Promise<GeneratedPdfInfo> {
+  if (!assertCanExport()) {
+    throw new Error("Upgrade to a Paid Plan to generate and download PDF audit reports.");
+  }
+  const authHeaders = await getAuthHeaders();
   const res = await fetch("/functions/v1/generate-pdf", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { ...authHeaders, "Content-Type": "application/json" },
     body: JSON.stringify(options),
   });
 
+  if (res.status === 403) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    requestExportUpgrade(errBody.error);
+    throw new Error(errBody.error || "PDF export requires a Paid subscription plan.");
+  }
   if (!res.ok) {
     throw new Error(`Failed to generate PDF on disk (HTTP ${res.status})`);
   }

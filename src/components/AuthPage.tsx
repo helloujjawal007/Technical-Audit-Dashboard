@@ -28,8 +28,22 @@ import { supabase, getAuthRedirectUrl } from "@/lib/supabase";
 import { invokeEdgeFunction } from "@/lib/api";
 import { getAccountRole, ROLE_LABELS, type AppRole } from "@/lib/admin";
 import { USER_DAILY_LIMIT, ADMIN_DAILY_LIMIT, SUPER_ADMIN_DAILY_LIMIT } from "@/lib/credits";
+import {
+  platformApi,
+  setPlatformSessionToken,
+  type CountryCode,
+  type PlatformAccountView,
+} from "@/lib/platformApi";
 
-type AuthStep = "choose" | "signup" | "signin" | "forgot" | "forgot_sent" | "reset";
+type AuthStep =
+  | "choose"
+  | "signup"
+  | "signin"
+  | "login_key"
+  | "register_key"
+  | "forgot"
+  | "forgot_sent"
+  | "reset";
 
 const LOGIN_ROLE_OPTIONS: {
   key: AppRole;
@@ -45,6 +59,12 @@ const LOGIN_ROLE_OPTIONS: {
 interface AuthPageProps {
   onGuestLogin: () => void;
   onSelectLoginRole?: (role: AppRole | null) => void;
+  onPlatformSession?: (
+    token: string,
+    account: PlatformAccountView,
+    meta?: { loginKey?: string; migratedCredits?: number; migratedHistoryEntries?: number }
+  ) => void;
+  detectedCountry?: CountryCode;
   isRecoveryMode?: boolean;
   onRecoveryComplete?: () => void;
   onPasswordResetSuccess?: () => void;
@@ -156,6 +176,8 @@ function sanitizeFullName(name: string): string {
 export function AuthPage({
   onGuestLogin,
   onSelectLoginRole,
+  onPlatformSession,
+  detectedCountry = "US",
   isRecoveryMode = false,
   onRecoveryComplete,
   onPasswordResetSuccess,
@@ -166,6 +188,8 @@ export function AuthPage({
   const [selectedRole, setSelectedRole] = useState<AppRole>("user");
   const [signupTier, setSignupTier] = useState<"user" | "admin">("user");
   const [adminInviteCode, setAdminInviteCode] = useState("");
+  const [loginKeyInput, setLoginKeyInput] = useState("");
+  const [regCountry, setRegCountry] = useState<CountryCode>(detectedCountry);
 
   // Input states
   const [email, setEmail] = useState("");
@@ -566,6 +590,59 @@ export function AuthPage({
     }
   };
 
+  const handleLoginWithKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loading) return;
+    clearErrors();
+    const cleaned = loginKeyInput.trim();
+    if (!cleaned) {
+      setError("Please enter your unique login key (starts with SAP-).");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await platformApi.loginWithKey(cleaned);
+      setPlatformSessionToken(res.token);
+      onSelectLoginRole?.(res.account.role);
+      onPlatformSession?.(res.token, res.account);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Invalid login key.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRegisterWithKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loading) return;
+    clearErrors();
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = sanitizeFullName(name);
+    if (!cleanEmail || !isValidStrictEmail(cleanEmail)) {
+      setError("Please enter a valid email address.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await platformApi.register({
+        email: cleanEmail,
+        fullName: cleanName || undefined,
+        country: regCountry,
+      });
+      setPlatformSessionToken(res.token);
+      onSelectLoginRole?.(res.account.role);
+      onPlatformSession?.(res.token, res.account, {
+        loginKey: res.loginKey,
+        migratedCredits: res.migratedCredits,
+        migratedHistoryEntries: res.migratedHistoryEntries,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Registration failed. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleResendConfirmation = async () => {
     const targetEmail = unconfirmedEmail || normalizeAuthEmail(email);
     if (!targetEmail || resendLoading || resendCooldown > 0) return;
@@ -932,6 +1009,32 @@ export function AuthPage({
                   <UserPlus className="w-4 h-4 text-slate-500" />
                   Create New Account
                 </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearErrors();
+                      setStep("login_key");
+                    }}
+                    className="rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 py-2.5 px-3 text-xs font-bold text-slate-700 transition flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 text-blue-600" />
+                    Sign In with Key
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearErrors();
+                      setRegCountry(detectedCountry);
+                      setStep("register_key");
+                    }}
+                    className="rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-100/70 py-2.5 px-3 text-xs font-bold text-blue-800 transition flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
+                    Get Instant Key
+                  </button>
+                </div>
               </div>
 
               {/* Divider */}
@@ -951,6 +1054,162 @@ export function AuthPage({
                 Continue as Guest (5 Daily Credits)
               </button>
             </div>
+          )}
+
+          {/* STEP: LOGIN WITH UNIQUE KEY */}
+          {step === "login_key" && (
+            <form onSubmit={handleLoginWithKey} noValidate className="space-y-4">
+              <button
+                type="button"
+                onClick={() => {
+                  clearErrors();
+                  setStep("choose");
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Back
+              </button>
+
+              <div className="space-y-1">
+                <h2 className="text-xl font-black text-slate-800">Sign In with Login Key</h2>
+                <p className="text-xs text-slate-500">
+                  Enter the unique key issued to your account or by your Admin. Dynamic IP changes are supported automatically.
+                </p>
+              </div>
+
+              {error && (
+                <div className="flex gap-2.5 bg-rose-50 border border-rose-200 p-3.5 rounded-2xl text-rose-700 text-xs" role="alert">
+                  <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0 text-rose-600" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="login-key-input" className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Unique Login Key
+                </label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="login-key-input"
+                    type="text"
+                    value={loginKeyInput}
+                    onChange={(e) => setLoginKeyInput(e.target.value)}
+                    placeholder="SAP-XXXX-XXXX-XXXX-..."
+                    autoComplete="off"
+                    className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 text-sm font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full rounded-xl bg-slate-900 hover:bg-slate-800 text-white py-3 text-sm font-bold transition flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              >
+                {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
+                {loading ? "Verifying Key..." : "Sign In"}
+              </button>
+
+              <p className="text-center text-xs text-slate-500">
+                Need a unique login key?{" "}
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearErrors();
+                    setStep("register_key");
+                  }}
+                  className="font-bold text-blue-700 hover:underline cursor-pointer"
+                >
+                  Register free
+                </button>
+              </p>
+            </form>
+          )}
+
+          {/* STEP: INSTANT SELF-REGISTRATION (AUTO-GENERATES UNIQUE LOGIN KEY) */}
+          {step === "register_key" && (
+            <form onSubmit={handleRegisterWithKey} noValidate className="space-y-4">
+              <button
+                type="button"
+                onClick={() => {
+                  clearErrors();
+                  setStep("choose");
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Back
+              </button>
+
+              <div className="space-y-1">
+                <h2 className="text-xl font-black text-slate-800">Create Free Account</h2>
+                <p className="text-xs text-slate-500">
+                  Register with your email to generate a unique login key automatically. Any remaining guest credits migrate into your account.
+                </p>
+              </div>
+
+              {error && (
+                <div className="flex gap-2.5 bg-rose-50 border border-rose-200 p-3.5 rounded-2xl text-rose-700 text-xs" role="alert">
+                  <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0 text-rose-600" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              <div className="space-y-3">
+                <div>
+                  <label htmlFor="rk-name" className="block text-xs font-bold text-slate-700 mb-1">
+                    Full Name
+                  </label>
+                  <input
+                    id="rk-name"
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Your name"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="rk-email" className="block text-xs font-bold text-slate-700 mb-1">
+                    Email Address
+                  </label>
+                  <input
+                    id="rk-email"
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@company.com"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="rk-country" className="block text-xs font-bold text-slate-700 mb-1">
+                    Region (Billing Currency)
+                  </label>
+                  <select
+                    id="rk-country"
+                    value={regCountry}
+                    onChange={(e) => setRegCountry(e.target.value === "IN" ? "IN" : "US")}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  >
+                    <option value="IN">India (INR — ₹99 / ₹299 monthly)</option>
+                    <option value="US">United States / Global (USD — $5 / $19 monthly)</option>
+                  </select>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full rounded-xl bg-blue-700 hover:bg-blue-800 text-white py-3 text-sm font-bold transition flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              >
+                {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
+                {loading ? "Creating Account..." : "Register & Generate Login Key"}
+              </button>
+            </form>
           )}
 
           {/* STEP: SIGN IN */}

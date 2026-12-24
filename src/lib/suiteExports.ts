@@ -25,6 +25,7 @@ import {
 } from "./csv.js";
 import { createZipStore } from "./xlsx.js";
 import { buildSemrushPillars, getIssueGuidance } from "../components/semrush/semrushTypes.js";
+import { assertCanExport } from "./exportAccess.js";
 
 const UTF8_BOM = "\uFEFF";
 const encoder = new TextEncoder();
@@ -95,6 +96,7 @@ export function buildZipBytes(files: ZipTextFile[]): Uint8Array {
 }
 
 export function downloadZip(filename: string, files: ZipTextFile[]): number {
+  if (!assertCanExport()) return 0;
   const bytes = buildZipBytes(files);
   const safeBytes = new Uint8Array(bytes.byteLength);
   safeBytes.set(bytes);

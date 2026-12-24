@@ -8,6 +8,10 @@ import {
   Sparkles,
   Radio,
   Zap,
+  CreditCard,
+  KeyRound,
+  Users,
+  ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
 
@@ -19,7 +23,11 @@ export type NavPage =
   | "redirects"
   | "meta"
   | "super-custom"
-  | "od-jobs";
+  | "od-jobs"
+  | "pricing"
+  | "account"
+  | "team"
+  | "super-admin";
 
 export type NavSectionKey = "workspace" | "tools" | "operations";
 
@@ -30,14 +38,20 @@ export interface NavItemConfig {
   icon: LucideIcon;
   section: NavSectionKey;
   adminOnly?: boolean;
+  superAdminOnly?: boolean;
   hideForGuest?: boolean;
   badgeType?: "od" | "stealth";
 }
 
-export const NAV_SECTIONS: { key: NavSectionKey; label: string; adminOnly?: boolean }[] = [
+export const NAV_SECTIONS: {
+  key: NavSectionKey;
+  label: string;
+  adminOnly?: boolean;
+  superAdminOnly?: boolean;
+}[] = [
   { key: "workspace", label: "Workspace" },
   { key: "tools", label: "SEO Tools" },
-  { key: "operations", label: "Operations", adminOnly: true },
+  { key: "operations", label: "Super Admin", superAdminOnly: true },
 ];
 
 export const NAV_ITEMS: NavItemConfig[] = [
@@ -57,12 +71,28 @@ export const NAV_ITEMS: NavItemConfig[] = [
     hideForGuest: true,
   },
   {
-    key: "site-dashboard",
-    label: "Site Accounts",
-    subtitle: "Manage client domains, track SEO grades, and monitor site health",
-    icon: LayoutDashboard,
+    key: "team",
+    label: "Team Management",
+    subtitle: "Manage up to 5 active team members, login keys, and usage",
+    icon: Users,
     section: "workspace",
     adminOnly: true,
+    hideForGuest: true,
+  },
+  {
+    key: "account",
+    label: "Account & Keys",
+    subtitle: "View your Unique User ID, subscription status, usage, and login key",
+    icon: KeyRound,
+    section: "workspace",
+    hideForGuest: true,
+  },
+  {
+    key: "pricing",
+    label: "Pricing & Plans",
+    subtitle: "Compare Free, User, and Admin plans with regional INR/USD billing",
+    icon: CreditCard,
+    section: "workspace",
   },
   {
     key: "sitemap",
@@ -86,20 +116,37 @@ export const NAV_ITEMS: NavItemConfig[] = [
     section: "tools",
   },
   {
+    key: "site-dashboard",
+    label: "Site Accounts",
+    subtitle: "Super Admin client domains, SEO grades, and site health monitoring",
+    icon: LayoutDashboard,
+    section: "operations",
+    superAdminOnly: true,
+  },
+  {
     key: "super-custom",
-    label: "Super Custom Pages",
-    subtitle: "Run deep custom checklist audits across prioritized page groups",
+    label: "Super Custom Audit",
+    subtitle: "Super Admin deep custom checklist audits across prioritized page groups",
     icon: Sparkles,
-    section: "tools",
+    section: "operations",
+    superAdminOnly: true,
   },
   {
     key: "od-jobs",
     label: "OD Queue",
-    subtitle: "Monitor and manage on-demand background audit jobs",
+    subtitle: "Super Admin on-demand background audit queue monitoring",
     icon: Radio,
     section: "operations",
-    adminOnly: true,
+    superAdminOnly: true,
     badgeType: "od",
+  },
+  {
+    key: "super-admin",
+    label: "Platform Admin",
+    subtitle: "Manage users, subscriptions, pricing, payment approvals, and app versions",
+    icon: ShieldCheck,
+    section: "operations",
+    superAdminOnly: true,
   },
 ];
 

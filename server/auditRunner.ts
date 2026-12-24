@@ -1491,8 +1491,8 @@ async function auditSinglePage(
     return (el.querySelector("svg title")?.textContent || "").replace(/\s+/g, " ").trim();
   };
 
-  const h1s = Array.from(doc.querySelectorAll("h1")).map((h) => getHeadingText(h)).filter(Boolean);
-  const h2s = Array.from(doc.querySelectorAll("h2")).map((h) => getHeadingText(h)).filter(Boolean);
+  const h1s = Array.from(doc.querySelectorAll("h1")).map((h) => getHeadingText(h));
+  const h2s = Array.from(doc.querySelectorAll("h2")).map((h) => getHeadingText(h));
   const headings = Array.from(doc.querySelectorAll("h1, h2, h3, h4, h5, h6")).map((h) => ({
     level: parseInt(h.tagName.slice(1)),
     text: getHeadingText(h),
@@ -1579,11 +1579,8 @@ async function auditSinglePage(
 
   if (rawH1Els.length === 1 && h1Texts.length === 1) {
     checks.push({ id: "h1", label: "Single H1 Heading", category: "on-page", status: "pass", detail: "One clear H1 found.", value: h1Texts[0] });
-    if (h1Texts[0].length > 70) {
-      checks.push({ id: "h1-over-70-chars", label: "H1 Over 70 Characters", category: "on-page", status: "info", detail: `Primary H1 is ${h1Texts[0].length} characters (recommended <= 70).`, value: h1Texts[0] });
-    }
   } else if (rawH1Els.length === 0) {
-    checks.push({ id: "h1-missing", label: "Missing H1 Heading", category: "on-page", status: "fail", detail: "No H1 tag found. Every page should have exactly one H1." });
+    checks.push({ id: "h1", label: "Missing H1 Heading", category: "on-page", status: "fail", detail: "No H1 tag found. Every page should have exactly one H1." });
     recommendations.push({ priority: "high", title: "Add Primary H1 Heading", detail: "No H1 tag found. Add exactly one H1 with your primary keyword." });
   } else if (h1Texts.length === 0 && rawH1Els.length > 0) {
     checks.push({
@@ -1961,19 +1958,8 @@ async function auditSinglePage(
   for (let i = 1; i < headingLevels.length; i++) {
     if (headingLevels[i] > headingLevels[i - 1] + 1) { headingOrderOk = false; break; }
   }
-  if (headingOrderOk && rawH1Els.length === 1 && h1s.length === 1) {
-    checks.push({ id: "a11y-heading-structure", label: "Heading Structure", category: "accessibility", status: "pass", detail: "Logical heading order with single H1." });
-  } else {
-    const a11yHeadingDetail = !headingOrderOk
-      ? "Heading levels skip (e.g., H2 to H4)."
-      : rawH1Els.length === 0
-      ? "No H1 tag found; screen readers rely on a single H1 as the main heading."
-      : h1s.length === 0
-      ? "Empty H1 tag(s) found; add descriptive text inside <h1>."
-      : `${rawH1Els.length} H1 tags found. Use a single primary H1 for clear document outline.`;
-    checks.push({ id: "a11y-heading-structure", label: "Heading Structure", category: "accessibility", status: "warn", detail: a11yHeadingDetail });
-    recommendations.push({ priority: "medium", title: "Fix Heading Structure", detail: "Ensure headings follow logical order without skipping levels and use a single descriptive H1." });
-  }
+  if (headingOrderOk && h1s.length === 1) checks.push({ id: "a11y-heading-structure", label: "Heading Structure", category: "accessibility", status: "pass", detail: "Logical heading order with single H1." });
+  else { checks.push({ id: "a11y-heading-structure", label: "Heading Structure", category: "accessibility", status: "warn", detail: headingOrderOk ? `${h1s.length} H1 tags found.` : "Heading levels skip (e.g., H2 to H4)." }); recommendations.push({ priority: "medium", title: "Fix Heading Structure", detail: "Ensure headings follow logical order without skipping levels." }); }
 
   // Image alt attributes (accessibility-specific)
   if (imgs.length === 0) checks.push({ id: "a11y-img-alt", label: "Image Alt Attributes", category: "accessibility", status: "info", detail: "No images found." });
@@ -2698,27 +2684,35 @@ async function auditSinglePage(
     });
   }
 
-  // 7. Duplicate H1 tags (same text appearing on multiple H1s on this page)
+  // 7. Duplicate H1 tags (same text appearing on multiple H1s)
   const h1Counts = new Map<string, number>();
   for (const h of h1s) {
     const key = h.toLowerCase().trim();
-    if (!key) continue;
     h1Counts.set(key, (h1Counts.get(key) || 0) + 1);
   }
   const dupH1s = [...h1Counts.entries()].filter(([, c]) => c > 1);
   if (dupH1s.length > 0) {
     duplicateContentIssues.push(`Duplicate H1 tags: ${dupH1s.map(([t, c]) => `"${t.slice(0, 50)}" (${c}x)`).join(", ")}.`);
+  }
+
+  // Differentiate H1 vs Title
+  const isTitleH1Dup = Boolean(title && h1s.length > 0 && title.toLowerCase().trim() === h1s[0].toLowerCase().trim());
+  if (dupH1s.length > 0 || isTitleH1Dup) {
+    const issuesList = [
+      dupH1s.length > 0 && `Identical H1 text repeated ${dupH1s.map(([t, c]) => `"${t.slice(0, 40)}" (${c}x)`).join(", ")}`,
+      isTitleH1Dup && "Title tag and primary H1 are 100% identical",
+    ].filter(Boolean).join(". ");
     checks.push({
       id: "duplicate-h1",
       label: "Duplicate H1 Headings",
       category: "on-page",
       status: "warn",
-      detail: `Identical H1 text repeated ${dupH1s.map(([t, c]) => `"${t.slice(0, 40)}" (${c}x)`).join(", ")}. Keep one primary H1 per page.`,
+      detail: `${issuesList}. Differentiate H1 and Title to target broader keyword variants.`,
     });
     recommendations.push({
       priority: "medium",
-      title: "Remove Duplicate H1 Headings",
-      detail: `Identical H1 text repeated on this page. Keep one unique primary H1 and demote or remove duplicates.`,
+      title: "Differentiate Duplicate H1 / Title",
+      detail: `${issuesList}. Provide unique keyword phrasing for your H1 heading and title tag.`,
     });
   } else {
     checks.push({
@@ -2726,19 +2720,7 @@ async function auditSinglePage(
       label: "Duplicate H1 Headings",
       category: "on-page",
       status: "pass",
-      detail: "No duplicate H1 headings found on this page.",
-    });
-  }
-
-  // Informational note when <title> and primary <h1> are identical (not a duplicate-h1 error)
-  if (title && h1s.length > 0 && title.toLowerCase().trim() === h1s[0].toLowerCase().trim()) {
-    checks.push({
-      id: "title-same-as-h1",
-      label: "Title Same as H1",
-      category: "on-page",
-      status: "info",
-      detail: "<title> and primary <h1> are identical. Differentiating them can target broader keyword variants.",
-      value: h1s[0],
+      detail: "H1 heading is unique and properly differentiated from page title.",
     });
   }
 
@@ -2800,7 +2782,7 @@ async function auditSinglePage(
 
   // ===== FILTER CHECKS BY AUDIT DEPTH =====
   const BASIC_CHECK_IDS = new Set([
-    "title", "meta-description", "h1", "h1-missing", "h1-empty", "h1-multiple", "headings", "content-length", "img-alt",
+    "title", "meta-description", "h1", "h1-empty", "h1-multiple", "headings", "content-length", "img-alt",
     "canonical", "internal-links", "https", "status", "viewport",
     "robots-txt", "sitemap", "structured-data", "html-lang", "noindex",
     "robots-meta", "duplicate-title", "duplicate-meta-description", "duplicate-canonical", "duplicate-h1",

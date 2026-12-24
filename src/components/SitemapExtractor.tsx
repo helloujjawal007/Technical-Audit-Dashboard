@@ -17,8 +17,10 @@ import {
   ChevronUp,
   X,
   Sparkles,
+  Lock,
 } from "lucide-react";
 import { extractSitemapApi } from "@/lib/api";
+import { assertCanExport, useExportAccess } from "@/lib/exportAccess";
 import type { SitemapExtractionResult } from "@/types";
 
 interface SitemapExtractorProps {
@@ -199,8 +201,11 @@ export function SitemapExtractor({
     setTimeout(() => setCopiedUrl(null), 2000);
   };
 
+  const { canExport, tooltip: exportTooltip } = useExportAccess();
+
   // Export TXT
   const handleExportTxt = () => {
+    if (!assertCanExport()) return;
     const list = selectedUrls.size > 0
       ? result?.urlStrings.filter((u) => selectedUrls.has(u)) || []
       : result?.urlStrings || [];
@@ -217,6 +222,7 @@ export function SitemapExtractor({
 
   // Export CSV (with formula-injection protection & UTF-8 BOM)
   const handleExportCsv = () => {
+    if (!assertCanExport()) return;
     const list = selectedUrls.size > 0
       ? (result?.urls || []).filter((u) => selectedUrls.has(u.loc))
       : result?.urls || [];
@@ -495,20 +501,30 @@ export function SitemapExtractor({
               <button
                 type="button"
                 onClick={handleExportTxt}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-slate-300 text-slate-700 font-bold text-xs shadow-xs hover:bg-slate-50 transition active:scale-95 cursor-pointer"
-                title="Download plain text file"
+                aria-disabled={!canExport}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-bold text-xs shadow-xs transition ${
+                  canExport
+                    ? "bg-white border-slate-200 hover:border-slate-300 text-slate-700 hover:bg-slate-50 active:scale-95 cursor-pointer"
+                    : "bg-slate-100 border-slate-200 text-slate-500 opacity-75 cursor-not-allowed"
+                }`}
+                title={!canExport ? exportTooltip : "Download plain text file"}
               >
-                <FileText className="w-3.5 h-3.5 text-slate-500" />
+                {!canExport ? <Lock className="w-3.5 h-3.5 text-slate-400" /> : <FileText className="w-3.5 h-3.5 text-slate-500" />}
                 <span>Export TXT</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleExportCsv}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-slate-300 text-slate-700 font-bold text-xs shadow-xs hover:bg-slate-50 transition active:scale-95 cursor-pointer"
-                title="Download CSV file with metadata"
+                aria-disabled={!canExport}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-bold text-xs shadow-xs transition ${
+                  canExport
+                    ? "bg-white border-slate-200 hover:border-slate-300 text-slate-700 hover:bg-slate-50 active:scale-95 cursor-pointer"
+                    : "bg-slate-100 border-slate-200 text-slate-500 opacity-75 cursor-not-allowed"
+                }`}
+                title={!canExport ? exportTooltip : "Download CSV file with metadata"}
               >
-                <Download className="w-3.5 h-3.5 text-slate-500" />
+                {!canExport ? <Lock className="w-3.5 h-3.5 text-slate-400" /> : <Download className="w-3.5 h-3.5 text-slate-500" />}
                 <span>Export CSV</span>
               </button>
 

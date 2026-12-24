@@ -15,7 +15,9 @@ import {
   Check,
   ExternalLink,
   FolderArchive,
+  Lock,
 } from "lucide-react";
+import { useExportAccess } from "@/lib/exportAccess";
 import type { AuditResult, CheckResult } from "@/types";
 import { getIssueGuidance, type SemrushBottleneck } from "./semrushTypes";
 import { csvEscape, downloadCsv, generateSingleIssueUrlsCsv, downloadMultiTabWorkbook, buildIssueCsvFilename, type WorkbookSheet } from "@/lib/csv";
@@ -110,6 +112,7 @@ export function SemrushIssuesTable({
   resolvedIds,
   onToggleResolve,
 }: SemrushIssuesTableProps) {
+  const { canExport, tooltip: exportTooltip } = useExportAccess();
   const [severityFilter, setSeverityFilter] = useState<"all" | "errors" | "warnings" | "notices">("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -332,9 +335,15 @@ export function SemrushIssuesTable({
               type="button"
               onClick={handleExportCsv}
               disabled={filteredIssues.length === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs shadow-xs transition disabled:opacity-50 cursor-pointer"
+              aria-disabled={!canExport}
+              title={!canExport ? exportTooltip : "Export issues CSV"}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-bold text-xs shadow-xs transition disabled:opacity-50 ${
+                canExport
+                  ? "border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer"
+                  : "border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed"
+              }`}
             >
-              <Download className="w-3.5 h-3.5 text-slate-500" />
+              {!canExport ? <Lock className="w-3.5 h-3.5 text-slate-400" /> : <Download className="w-3.5 h-3.5 text-slate-500" />}
               <span>Export Issues CSV</span>
             </button>
 
@@ -347,10 +356,15 @@ export function SemrushIssuesTable({
                 )
               }
               disabled={filteredIssues.length === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs shadow-xs transition disabled:opacity-50 cursor-pointer"
-              title="Download all Semrush reports and per-issue affected URL CSVs in one ZIP"
+              aria-disabled={!canExport}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-xs shadow-xs transition disabled:opacity-50 ${
+                canExport
+                  ? "bg-orange-600 hover:bg-orange-700 text-white cursor-pointer"
+                  : "bg-slate-200 text-slate-600 hover:bg-slate-300/80 cursor-not-allowed"
+              }`}
+              title={!canExport ? exportTooltip : "Download all Semrush reports and per-issue affected URL CSVs in one ZIP"}
             >
-              <FolderArchive className="w-3.5 h-3.5" />
+              {!canExport ? <Lock className="w-3.5 h-3.5" /> : <FolderArchive className="w-3.5 h-3.5" />}
               <span>Export All ZIP</span>
             </button>
 
@@ -358,10 +372,15 @@ export function SemrushIssuesTable({
               type="button"
               onClick={handleExportMultiTab}
               disabled={filteredIssues.length === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition disabled:opacity-50 cursor-pointer"
-              title="Download an Excel workbook with one named tab per issue"
+              aria-disabled={!canExport}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-xs shadow-xs transition disabled:opacity-50 ${
+                canExport
+                  ? "bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                  : "bg-slate-200 text-slate-600 hover:bg-slate-300/80 cursor-not-allowed"
+              }`}
+              title={!canExport ? exportTooltip : "Download an Excel workbook with one named tab per issue"}
             >
-              <Download className="w-3.5 h-3.5" />
+              {!canExport ? <Lock className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
               <span>Export Multi-Tab (.xlsx)</span>
             </button>
           </div>

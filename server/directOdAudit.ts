@@ -241,7 +241,7 @@ export function formatAuditContract(options: {
   }
 
   // H1 Structure
-  const h1Check = result.checks?.find((c) => c.id === "h1" || c.id === "h1-missing" || c.id === "h1-empty" || c.id === "h1-multiple");
+  const h1Check = result.checks?.find((c) => c.id === "h1");
   if (h1Check && (h1Check.status === "fail" || h1Check.status === "warn")) {
     keyTakeaways.push(`Heading hierarchy needs adjustment: ensure exactly one clear H1 tag is present (Example on ${websiteUrl}: ${h1Check.value || h1Check.detail || "missing or multiple <h1> tags"}).`);
   }

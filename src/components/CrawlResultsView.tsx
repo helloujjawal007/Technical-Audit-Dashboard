@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect } from "react";
-import { Download, ChevronDown, ChevronRight, Loader2, CheckCircle2, XCircle, AlertCircle, FileSpreadsheet, FileText, ExternalLink, Search, Pause, ListFilter, AlertTriangle, Link2, Zap, ChevronLeft, Wrench, Copy, ClipboardList, FolderArchive } from "lucide-react";
+import { Download, ChevronDown, ChevronRight, Loader2, CheckCircle2, XCircle, AlertCircle, FileSpreadsheet, FileText, ExternalLink, Search, Pause, ListFilter, AlertTriangle, Link2, Zap, ChevronLeft, Wrench, Copy, ClipboardList, FolderArchive, Lock } from "lucide-react";
+import { useExportAccess } from "@/lib/exportAccess";
 import type { CrawlPageResult, AuditResult, CheckResult } from "@/types";
 import { scoreColor, CATEGORY_META, STATUS_META } from "@/types";
 import { generateCrawlCsv, downloadCsv, downloadExcel, generateIssueCsv, generateDuplicateMissingCsv, generateRedirectedInternalLinksCsv, getRedirectedInternalLinks, generateSingleIssueUrlsCsv, downloadMultiTabWorkbook, buildIssueCsvFilename, type WorkbookSheet } from "@/lib/csv";
@@ -73,6 +74,7 @@ export function CrawlResultsView({
   selectedSuites,
   onOpenStealthQueue,
 }: CrawlResultsViewProps) {
+  const { canExport, tooltip: exportTooltip } = useExportAccess();
   const [activeSuite, setActiveSuite] = useState<AuditSuite>(() => {
     const stored = getStoredAuditSuite();
     if (selectedSuites && selectedSuites.length > 0 && !selectedSuites.includes(stored)) {
@@ -562,10 +564,15 @@ export function CrawlResultsView({
               downloadMultiTabWorkbook(`${safeName}-issues-by-tab.xlsx`, sheets);
             }}
             disabled={issues.length === 0}
-            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm"
-            title="Export all issues with one dedicated tab per issue"
+            aria-disabled={!canExport}
+            className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium disabled:opacity-50 transition-all shadow-sm ${
+              canExport
+                ? "bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer"
+                : "bg-slate-200 text-slate-600 hover:bg-slate-300/80 cursor-not-allowed"
+            }`}
+            title={!canExport ? exportTooltip : "Export all issues with one dedicated tab per issue"}
           >
-            <FileSpreadsheet className="w-4 h-4" />
+            {!canExport ? <Lock className="w-4 h-4" /> : <FileSpreadsheet className="w-4 h-4" />}
             1 Issue / Tab (.xlsx)
           </button>
           <button
@@ -577,9 +584,15 @@ export function CrawlResultsView({
                 : handleExportCsv
             }
             disabled={completed.length === 0}
-            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm"
+            aria-disabled={!canExport}
+            title={!canExport ? exportTooltip : "Export CSV"}
+            className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium disabled:opacity-50 transition-all shadow-sm ${
+              canExport
+                ? "bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                : "bg-slate-200 text-slate-600 hover:bg-slate-300/80 cursor-not-allowed"
+            }`}
           >
-            <Download className="w-4 h-4" />
+            {!canExport ? <Lock className="w-4 h-4" /> : <Download className="w-4 h-4" />}
             {viewMode === "duplicates-missing" ? "Dup & Miss CSV" : viewMode === "issues" ? "Issues CSV" : "URLs CSV"}
           </button>
           <button
@@ -591,19 +604,30 @@ export function CrawlResultsView({
                 : handleExportExcel
             }
             disabled={completed.length === 0}
-            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm"
+            aria-disabled={!canExport}
+            title={!canExport ? exportTooltip : "Export Excel"}
+            className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium disabled:opacity-50 transition-all shadow-sm ${
+              canExport
+                ? "bg-blue-600 text-white hover:bg-blue-700 cursor-pointer"
+                : "bg-slate-200 text-slate-600 hover:bg-slate-300/80 cursor-not-allowed"
+            }`}
           >
-            <FileSpreadsheet className="w-4 h-4" />
+            {!canExport ? <Lock className="w-4 h-4" /> : <FileSpreadsheet className="w-4 h-4" />}
             Excel
           </button>
           <button
             type="button"
             onClick={() => exportSemrushZip(pages, baseUrl)}
             disabled={completed.length === 0}
-            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-orange-600 text-white text-sm font-medium hover:bg-orange-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm cursor-pointer"
-            title="Export all Semrush reports and per-issue affected URL CSVs in one ZIP archive"
+            aria-disabled={!canExport}
+            className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium disabled:opacity-50 transition-all shadow-sm ${
+              canExport
+                ? "bg-orange-600 text-white hover:bg-orange-700 cursor-pointer"
+                : "bg-slate-200 text-slate-600 hover:bg-slate-300/80 cursor-not-allowed"
+            }`}
+            title={!canExport ? exportTooltip : "Export all Semrush reports and per-issue affected URL CSVs in one ZIP archive"}
           >
-            <FolderArchive className="w-4 h-4" />
+            {!canExport ? <Lock className="w-4 h-4" /> : <FolderArchive className="w-4 h-4" />}
             Semrush ZIP
           </button>
         </div>

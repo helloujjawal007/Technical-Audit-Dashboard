@@ -257,7 +257,7 @@ export async function main() {
       });
 
       const titleCheck = res.checks?.find((c) => c.id === "title");
-      const h1Check = res.checks?.find((c) => c.id === "h1" || c.id === "h1-missing" || c.id === "h1-empty" || c.id === "h1-multiple");
+      const h1Check = res.checks?.find((c) => c.id === "h1");
       const metaCheck = res.checks?.find((c) => c.id === "meta-description");
       const canonicalCheck = res.checks?.find((c) => c.id === "canonical");
       const schemaCheck = res.checks?.find((c) => c.id === "schema");

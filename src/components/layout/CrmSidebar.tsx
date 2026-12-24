@@ -26,6 +26,7 @@ interface CrmSidebarProps {
   userEmail?: string | null;
   isGuest: boolean;
   isAdmin: boolean;
+  isSuperAdmin: boolean;
   roleLabel?: string;
   guestCredits: number | null;
   auditCount: number;
@@ -35,6 +36,7 @@ interface CrmSidebarProps {
   onOpenStealthQueue: () => void;
   onSignOut: () => void;
   onExitGuest: () => void;
+  appVersion?: string;
 }
 
 export function CrmSidebar({
@@ -48,6 +50,7 @@ export function CrmSidebar({
   userEmail,
   isGuest,
   isAdmin,
+  isSuperAdmin,
   roleLabel,
   guestCredits,
   auditCount,
@@ -57,6 +60,7 @@ export function CrmSidebar({
   onOpenStealthQueue,
   onSignOut,
   onExitGuest,
+  appVersion = "v1.1.0",
 }: CrmSidebarProps) {
   const handleSelect = (page: NavPage) => {
     onNavChange(page);
@@ -138,14 +142,17 @@ export function CrmSidebar({
 
         {/* Navigation Sections */}
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
-          {NAV_SECTIONS.filter((sec) => !sec.adminOnly || isAdmin).map((section) => {
+          {NAV_SECTIONS.filter(
+            (sec) => (!sec.adminOnly || isAdmin) && (!sec.superAdminOnly || isSuperAdmin)
+          ).map((section) => {
             const items = NAV_ITEMS.filter(
               (item) =>
                 item.section === section.key &&
                 (!item.adminOnly || isAdmin) &&
+                (!item.superAdminOnly || isSuperAdmin) &&
                 (!item.hideForGuest || !isGuest)
             );
-            if (items.length === 0 && !(section.key === "operations" && isAdmin)) return null;
+            if (items.length === 0 && !(section.key === "operations" && isSuperAdmin)) return null;
 
             return (
               <div key={section.key} className="space-y-1">
@@ -207,8 +214,8 @@ export function CrmSidebar({
                   );
                 })}
 
-                {/* Stealth Queue Modal Trigger inside Operations */}
-                {section.key === "operations" && isAdmin && (
+                {/* Stealth Queue Modal Trigger inside Operations (Super Admin only) */}
+                {section.key === "operations" && isSuperAdmin && (
                   <button
                     type="button"
                     onClick={() => {
@@ -297,6 +304,21 @@ export function CrmSidebar({
             <LogOut className="w-4 h-4 flex-shrink-0" />
             {!isCompact && <span>{isGuest ? "Exit Guest" : "Sign Out"}</span>}
           </button>
+
+          <div
+            className={`pt-1 text-[10px] font-mono text-slate-500 select-text ${
+              isCompact ? "text-center" : "px-3 flex items-center justify-between"
+            }`}
+          >
+            {isCompact ? (
+              <span>{appVersion}</span>
+            ) : (
+              <>
+                <span>Version</span>
+                <span className="text-slate-400 font-semibold">{appVersion}</span>
+              </>
+            )}
+          </div>
         </div>
       </div>
     );

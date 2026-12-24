@@ -13,6 +13,7 @@ import { extractMetaForUrls } from "./metaExtractor.js";
 import { runSuperCustomAudit } from "./superCustomAudit.js";
 import { validateWebsiteUrl, validateCallbackUrl } from "./ssrfValidator.js";
 import { checkOptionalAuditApiKey, checkRateLimit, getClientIp } from "./rateLimiter.js";
+import { handlePlatformRoute, resolveCaller, requirePaidExportAccess } from "./platformRoutes.js";
 import type { AuditResult, OdAuditRequest } from "../src/types.js";
 
 const MAX_JSON_BODY_BYTES = 1024 * 1024; // 1 MB
@@ -208,7 +209,6 @@ function checkEndpointAuth(req: IncomingMessage, allowUiAuth = true): AuthCheckR
 
     const defaultSuperAdmins = [
       "ujjawalkumar5651@gmail.com",
-      "ransh5035@gmail.com",
       "cloudconsultancy.ad@gmail.com",
       "team.onlinedigitalsolution@gmail.com",
       "hello.ujjawal007@gmail.com",
@@ -258,6 +258,18 @@ export function devBackendPlugin(): Plugin {
       server.middlewares.use(async (req, res, next) => {
         const url = req.url?.split("?")[0] || "";
 
+        if (url.startsWith("/api/platform/") || url.startsWith("/api/billing/")) {
+          if (req.method === "OPTIONS") {
+            res.statusCode = 200;
+            res.setHeader("Access-Control-Allow-Origin", "*");
+            res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+            res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Client-Info, Apikey, X-Device-Id, X-Api-Key");
+            return res.end();
+          }
+          await handlePlatformRoute(req, res, url, verifyJwtSignature);
+          return;
+        }
+
         if (
           !url.startsWith("/functions/v1/") &&
           !url.startsWith("/api/od/") &&
@@ -275,8 +287,8 @@ export function devBackendPlugin(): Plugin {
         if (req.method === "OPTIONS") {
           res.statusCode = 200;
           res.setHeader("Access-Control-Allow-Origin", "*");
-          res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-          res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Client-Info, Apikey, X-OD-Secret, x-od-secret, X-Api-Key, x-api-key");
+          res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+          res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Client-Info, Apikey, X-OD-Secret, x-od-secret, X-Api-Key, x-api-key, X-Device-Id");
           return res.end();
         }
 
@@ -285,6 +297,24 @@ export function devBackendPlugin(): Plugin {
         const endpoint = isOdDirect
           ? url.replace("/api/", "") // e.g. "od/audit-request"
           : url.replace("/functions/v1/", "");
+
+        const requireSuperAdminOnly = (): boolean => {
+          // Inbound shared secret still works for external OD server-to-server calls
+          const inboundSecret = (process.env.OD_INBOUND_SECRET || process.env.OD_SHARED_SECRET || "").trim();
+          const provided = String(req.headers["x-od-secret"] || req.headers["x-audit-secret"] || "").trim();
+          if (inboundSecret && provided && provided === inboundSecret) return true;
+
+          const caller = resolveCaller(req, verifyJwtSignature);
+          if (!caller.authenticated) {
+            sendJson(res, 401, { error: "Unauthorized: Super Admin authentication required." });
+            return false;
+          }
+          if (caller.role !== "super_admin") {
+            sendJson(res, 403, { error: "Forbidden: This resource is restricted to Super Admin only." });
+            return false;
+          }
+          return true;
+        };
 
         try {
           // ==========================================
@@ -369,12 +399,9 @@ export function devBackendPlugin(): Plugin {
               return sendJson(res, 405, { error: "Method Not Allowed. Use POST." });
             }
 
-            // Authenticate (C4, Item 6, Item 10: shared secret or admin UI session)
-            const auth = checkEndpointAuth(req, true);
-            if (!auth.authorized) {
-              return sendJson(res, auth.statusCode, {
-                error: auth.error || "Unauthorized: Missing or invalid authentication credentials.",
-              });
+            // Authenticate (Super Admin ONLY for OD management UI)
+            if (!requireSuperAdminOnly()) {
+              return;
             }
 
             const { data: body, error: parseError } = await parseJsonBody(req);
@@ -434,13 +461,10 @@ export function devBackendPlugin(): Plugin {
             });
           }
 
-          // OD Jobs status list (Item 6, Item 10: require auth)
+          // OD Jobs status list (Super Admin ONLY -> 403 for User & Admin)
           if (endpoint === "od/jobs") {
-            const auth = checkEndpointAuth(req, true);
-            if (!auth.authorized) {
-              return sendJson(res, auth.statusCode, {
-                error: auth.error || "Unauthorized: Missing or invalid authentication credentials.",
-              });
+            if (!requireSuperAdminOnly()) {
+              return;
             }
 
             return sendJson(res, 200, {
@@ -449,13 +473,10 @@ export function devBackendPlugin(): Plugin {
             });
           }
 
-          // OD Callback manual retry (Item 6, Item 10: require auth)
+          // OD Callback manual retry (Super Admin ONLY -> 403 for User & Admin)
           if (endpoint === "od/retry" || endpoint === "od/retry-callback" || endpoint.startsWith("od/retry/")) {
-            const auth = checkEndpointAuth(req, true);
-            if (!auth.authorized) {
-              return sendJson(res, auth.statusCode, {
-                error: auth.error || "Unauthorized: Missing or invalid authentication credentials.",
-              });
+            if (!requireSuperAdminOnly()) {
+              return;
             }
 
             const { data: body } = await parseJsonBody(req);
@@ -667,10 +688,13 @@ export function devBackendPlugin(): Plugin {
             return sendJson(res, result.success ? 200 : 422, result);
           }
 
-          // 2e. Super Custom Pages Audit (isolated)
+          // 2e. Super Custom Pages Audit (Strictly Super Admin ONLY -> 403 for User & Admin)
           if (endpoint === "super-custom-audit" || endpoint === "api/super-custom-audit" || url.startsWith("/api/super-custom-audit")) {
             if (req.method !== "POST") {
               return sendJson(res, 405, { success: false, error: "Method Not Allowed. Use POST." });
+            }
+            if (!requireSuperAdminOnly()) {
+              return;
             }
             const keyCheck = checkOptionalAuditApiKey(req);
             if (!keyCheck.allowed) {
@@ -696,8 +720,19 @@ export function devBackendPlugin(): Plugin {
             return sendJson(res, 200, result);
           }
 
-          // 3. Generate & Download Audit PDF on Disk
+          // 3. Generate & Download Audit PDF on Disk (Paid User, Paid Admin, Active Team Member, Super Admin, or OD Server Secret)
           if (endpoint === "generate-pdf") {
+            const inboundAuth = checkEndpointAuth(req, false);
+            if (!inboundAuth.authorized) {
+              const exportCheck = requirePaidExportAccess(req, verifyJwtSignature);
+              if (!exportCheck.allowed) {
+                return sendJson(res, exportCheck.statusCode, {
+                  allowed: false,
+                  code: "EXPORT_REQUIRES_PAID_PLAN",
+                  error: exportCheck.error,
+                });
+              }
+            }
             if (req.method === "GET") {
               const reqUrl = new URL(req.url || "/", "http://localhost");
               const requestedPath = reqUrl.searchParams.get("path") || "";

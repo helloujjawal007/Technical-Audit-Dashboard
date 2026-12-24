@@ -1,0 +1,56 @@
+name: Auto Bump App Version
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "version.json"
+
+permissions:
+  contents: write
+
+jobs:
+  bump-version:
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+
+      - name: Increment patch version in version.json
+        run: |
+          node -e '
+            const fs = require("fs");
+            const file = "version.json";
+            let data = { version: "v1.0.0", updatedAt: new Date().toISOString() };
+            if (fs.existsSync(file)) {
+              data = JSON.parse(fs.readFileSync(file, "utf8"));
+            }
+            const match = String(data.version || "v1.0.0").match(/^v?(\d+)\.(\d+)\.(\d+)$/);
+            const major = match ? Number(match[1]) : 1;
+            const minor = match ? Number(match[2]) : 0;
+            const patch = match ? Number(match[3]) + 1 : 1;
+            const nextVersion = `v${major}.${minor}.${patch}`;
+            fs.writeFileSync(file, JSON.stringify({
+              version: nextVersion,
+              updatedAt: new Date().toISOString()
+            }, null, 2) + "\n");
+            console.log(`Bumped version to ${nextVersion}`);
+          '
+
+      - name: Commit updated version
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add version.json
+          if git diff --cached --quiet; then
+            echo "No version change to commit."
+            exit 0
+          fi
+          NEW_VER=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("version.json","utf8")).version)')
+          git commit -m "chore: bump version to ${NEW_VER} [skip ci]"
+          git push

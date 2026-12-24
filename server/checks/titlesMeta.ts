@@ -179,35 +179,26 @@ export function runTitlesMetaChecks(page: PageCheckInput): TitlesMetaSummary {
   }
 
   // 4. H1
-  const rawH1Els = Array.from(doc.querySelectorAll("h1"));
-  const h1s = rawH1Els
+  const h1s = Array.from(doc.querySelectorAll("h1"))
     .map((el) => (el.textContent || "").trim())
     .filter(Boolean);
 
-  if (rawH1Els.length === 0) {
+  if (h1s.length === 0) {
     issues.push({
-      id: "h1-missing",
+      id: "h1",
       category: "H1",
       status: "fail",
       label: "Missing H1 Heading",
-      detail: "No <h1> tag found on page.",
-    });
-  } else if (h1s.length === 0) {
-    issues.push({
-      id: "h1-empty",
-      category: "H1",
-      status: "fail",
-      label: "Empty H1 Heading",
-      detail: `Found ${rawH1Els.length} empty <h1> tag(s) with no text content.`,
+      detail: "No non-empty <h1> tag found on page.",
     });
   } else {
-    if (rawH1Els.length > 1) {
+    if (h1s.length > 1) {
       issues.push({
         id: "h1-multiple",
         category: "H1",
         status: "warn",
         label: "Multiple H1 Tags",
-        detail: `Found ${rawH1Els.length} H1 tags; expected 1.`,
+        detail: `Found ${h1s.length} H1 tags; expected 1.`,
         value: h1s.join(" | "),
       });
     }
