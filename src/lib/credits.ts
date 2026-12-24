@@ -39,6 +39,15 @@ function getUtcTodayKey(): string {
   return new Date().toISOString().split("T")[0];
 }
 
+function getUtcWeekKey(date = new Date()): string {
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+}
+
 function getUtcDayStartIso(): string {
   return `${getUtcTodayKey()}T00:00:00.000Z`;
 }
@@ -165,31 +174,31 @@ export function canStartAudit(
   return { allowed: true };
 }
 
-// ===== Guest credit tracking (IP-based, 5/day) =====
+// ===== Guest credit tracking (IP-based, 5/week) =====
 
 export async function getGuestCreditUsage(ipKey: string): Promise<CreditUsage> {
-  const today = getUtcTodayKey();
-  const localUsed = readGuestFallbackCount(ipKey, today);
+  const weekKey = getUtcWeekKey();
+  const localUsed = readGuestFallbackCount(ipKey, weekKey);
   try {
     const { data, error } = await supabase
       .from("guest_credits")
       .select("count")
       .eq("ip_address", ipKey)
-      .eq("used_date", today)
+      .eq("used_date", weekKey)
       .maybeSingle();
 
     if (error) throw error;
 
     const remoteUsed = data?.count || 0;
     const used = Math.max(remoteUsed, localUsed);
-    if (used !== localUsed) writeGuestFallbackCount(ipKey, today, used);
+    if (used !== localUsed) writeGuestFallbackCount(ipKey, weekKey, used);
 
     return {
       used,
       limit: GUEST_DAILY_LIMIT,
       remaining: Math.max(0, GUEST_DAILY_LIMIT - used),
-      windowDays: 1,
-      windowLabel: "per day",
+      windowDays: 7,
+      windowLabel: "per week",
       label: "Guest",
     };
   } catch {
@@ -197,8 +206,8 @@ export async function getGuestCreditUsage(ipKey: string): Promise<CreditUsage> {
       used: localUsed,
       limit: GUEST_DAILY_LIMIT,
       remaining: Math.max(0, GUEST_DAILY_LIMIT - localUsed),
-      windowDays: 1,
-      windowLabel: "per day",
+      windowDays: 7,
+      windowLabel: "per week",
       label: "Guest",
     };
   }
@@ -206,16 +215,16 @@ export async function getGuestCreditUsage(ipKey: string): Promise<CreditUsage> {
 
 export async function recordGuestCreditUsage(ipKey: string): Promise<void> {
   const task = guestCreditQueue.then(async () => {
-    const today = getUtcTodayKey();
-    const nextLocal = readGuestFallbackCount(ipKey, today) + 1;
-    writeGuestFallbackCount(ipKey, today, nextLocal);
+    const weekKey = getUtcWeekKey();
+    const nextLocal = readGuestFallbackCount(ipKey, weekKey) + 1;
+    writeGuestFallbackCount(ipKey, weekKey, nextLocal);
 
     try {
       const { data, error } = await supabase
         .from("guest_credits")
         .select("id, count")
         .eq("ip_address", ipKey)
-        .eq("used_date", today)
+        .eq("used_date", weekKey)
         .maybeSingle();
 
       if (error) throw error;
@@ -226,11 +235,11 @@ export async function recordGuestCreditUsage(ipKey: string): Promise<void> {
           .from("guest_credits")
           .update({ count: nextCount })
           .eq("id", data.id);
-        if (!updateErr) writeGuestFallbackCount(ipKey, today, nextCount);
+        if (!updateErr) writeGuestFallbackCount(ipKey, weekKey, nextCount);
       } else {
         const { error: insertErr } = await supabase
           .from("guest_credits")
-          .insert({ ip_address: ipKey, used_date: today, count: nextLocal });
+          .insert({ ip_address: ipKey, used_date: weekKey, count: nextLocal });
 
         // Handle concurrent first-insert race by re-reading and updating
         if (insertErr) {
@@ -238,7 +247,7 @@ export async function recordGuestCreditUsage(ipKey: string): Promise<void> {
             .from("guest_credits")
             .select("id, count")
             .eq("ip_address", ipKey)
-            .eq("used_date", today)
+            .eq("used_date", weekKey)
             .maybeSingle();
           if (existing) {
             const nextCount = Math.max((existing.count || 0) + 1, nextLocal);
@@ -246,7 +255,7 @@ export async function recordGuestCreditUsage(ipKey: string): Promise<void> {
               .from("guest_credits")
               .update({ count: nextCount })
               .eq("id", existing.id);
-            writeGuestFallbackCount(ipKey, today, nextCount);
+            writeGuestFallbackCount(ipKey, weekKey, nextCount);
           }
         }
       }
@@ -264,7 +273,7 @@ export async function canStartGuestAudit(ipKey: string): Promise<{ allowed: bool
   if (usage.remaining <= 0) {
     return {
       allowed: false,
-      message: `You've used all ${GUEST_DAILY_LIMIT} guest audits for today (resets at midnight UTC). Sign up for a free account to get more credits.`,
+      message: `You've used all ${GUEST_DAILY_LIMIT} free credits for this week (per user & network IP). Upgrade to a paid plan for higher daily limits.`,
     };
   }
   return { allowed: true };

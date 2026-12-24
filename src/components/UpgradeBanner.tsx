@@ -48,7 +48,7 @@ export function UpgradeBanner({
               : exhausted
               ? isGuest
                 ? "Your free guest credits are exhausted. Register or upgrade to continue running audits."
-                : "Your daily free credits are exhausted. Upgrade to a paid plan for higher daily limits."
+                : "Your free weekly credits are exhausted (5/week per user & network IP). Upgrade to a paid plan for higher daily limits."
               : isGuest
               ? "You're currently using the Free Guest Plan. Upgrade now to unlock more credits and access premium features."
               : "You're currently using the Free Plan. Upgrade now to unlock more credits and access premium features."}

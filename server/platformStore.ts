@@ -118,11 +118,17 @@ export interface AppVersionRecord {
   updatedBy: string;
 }
 
+export interface IpWeeklyUsageRecord {
+  weekKey: string;
+  used: number;
+}
+
 export interface PlatformDatabase {
   pricing: PricingConfig;
   accounts: PlatformAccount[];
   guests: GuestRecord[];
   payments: PaymentTransaction[];
+  ipWeeklyFreeUsage?: Record<string, IpWeeklyUsageRecord>;
   currentVersion: string;
   versions: AppVersionRecord[];
 }
@@ -151,6 +157,41 @@ const MAX_USAGE_HISTORY = 200;
 
 export function getUtcTodayKey(): string {
   return new Date().toISOString().split("T")[0];
+}
+
+export function getUtcWeekKey(date = new Date()): string {
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+}
+
+function normalizeIpKey(ip?: string | null): string {
+  const clean = (ip || "").trim();
+  return clean && clean !== "unknown" ? clean : "unknown";
+}
+
+export function getIpWeeklyFreeUsed(db: PlatformDatabase, networkIp?: string | null): number {
+  const ipKey = normalizeIpKey(networkIp);
+  const weekKey = getUtcWeekKey();
+  const map = db.ipWeeklyFreeUsage || {};
+  const entry = map[ipKey];
+  if (!entry || entry.weekKey !== weekKey) return 0;
+  return Math.max(0, entry.used);
+}
+
+export function incrementIpWeeklyFreeUsed(db: PlatformDatabase, networkIp: string | null | undefined, credits: number): void {
+  const ipKey = normalizeIpKey(networkIp);
+  const weekKey = getUtcWeekKey();
+  if (!db.ipWeeklyFreeUsage) db.ipWeeklyFreeUsage = {};
+  const existing = db.ipWeeklyFreeUsage[ipKey];
+  if (!existing || existing.weekKey !== weekKey) {
+    db.ipWeeklyFreeUsage[ipKey] = { weekKey, used: Math.max(0, credits) };
+  } else {
+    existing.used = Math.max(0, existing.used + credits);
+  }
 }
 
 export function hashLoginKey(rawKey: string): string {
@@ -260,7 +301,7 @@ function defaultPricing(): PricingConfig {
     },
     limits: {
       guestCredits: 5,
-      freeDailyCredits: 15,
+      freeDailyCredits: 5,
       userDailyCredits: 50,
       adminDailyCredits: 200,
       superAdminDailyCredits: 450,
@@ -278,6 +319,7 @@ function defaultDb(): PlatformDatabase {
     accounts: [],
     guests: [],
     payments: [],
+    ipWeeklyFreeUsage: {},
     currentVersion: readVersionFile(),
     versions: [
       {
@@ -317,6 +359,10 @@ export function loadDb(): PlatformDatabase {
         accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
         guests: Array.isArray(parsed.guests) ? parsed.guests : [],
         payments: Array.isArray(parsed.payments) ? parsed.payments : [],
+        ipWeeklyFreeUsage:
+          parsed.ipWeeklyFreeUsage && typeof parsed.ipWeeklyFreeUsage === "object"
+            ? parsed.ipWeeklyFreeUsage
+            : {},
         currentVersion: readVersionFile(),
         versions: Array.isArray(parsed.versions) && parsed.versions.length > 0
           ? parsed.versions
@@ -421,24 +467,46 @@ export function hasActivePaidAccess(account: PlatformAccount, db: PlatformDataba
   return false;
 }
 
-export function getCreditsRemaining(account: PlatformAccount, db: PlatformDatabase): {
+export function isFreeTierAccount(account: PlatformAccount, db: PlatformDatabase): boolean {
+  return !hasActivePaidAccess(account, db);
+}
+
+export function getCreditsRemaining(account: PlatformAccount, db: PlatformDatabase, networkIp?: string | null): {
   usedToday: number;
   dailyLimit: number;
   bonusCredits: number;
   remaining: number;
+  windowLabel?: "week" | "day";
 } {
-  const today = getUtcTodayKey();
-  if (account.creditsDayKey !== today) {
-    account.creditsDayKey = today;
+  const isFree = isFreeTierAccount(account, db);
+  const periodKey = isFree ? getUtcWeekKey() : getUtcTodayKey();
+  if (account.creditsDayKey !== periodKey) {
+    account.creditsDayKey = periodKey;
     account.creditsUsedToday = 0;
   }
-  const dailyLimit = getEffectiveDailyLimit(account, db);
-  const dailyRemaining = Math.max(0, dailyLimit - account.creditsUsedToday);
+  const limit = getEffectiveDailyLimit(account, db);
+  const accountRemaining = Math.max(0, limit - account.creditsUsedToday);
+  const totalUserRemaining = accountRemaining + (account.bonusCredits || 0);
+
+  if (isFree) {
+    const ipToCheck = networkIp || account.networkIp;
+    const ipUsed = getIpWeeklyFreeUsed(db, ipToCheck);
+    const ipRemaining = Math.max(0, limit - ipUsed);
+    return {
+      usedToday: account.creditsUsedToday,
+      dailyLimit: limit,
+      bonusCredits: account.bonusCredits || 0,
+      remaining: Math.min(totalUserRemaining, ipRemaining),
+      windowLabel: "week",
+    };
+  }
+
   return {
     usedToday: account.creditsUsedToday,
-    dailyLimit,
+    dailyLimit: limit,
     bonusCredits: account.bonusCredits || 0,
-    remaining: dailyRemaining + (account.bonusCredits || 0),
+    remaining: totalUserRemaining,
+    windowLabel: "day",
   };
 }
 
@@ -597,21 +665,16 @@ export function findOrCreateGuest(deviceId: string, networkIp: string, country: 
   const cleanDevice = deviceId.trim() || `ip-${crypto.createHash("sha256").update(networkIp).digest("hex").slice(0, 12)}`;
   let guest = db.guests.find((g) => g.deviceId === cleanDevice);
   const now = new Date().toISOString();
+  const guestLimit = Math.max(0, db.pricing.limits.guestCredits || 5);
+  const ipRemaining = Math.max(0, guestLimit - getIpWeeklyFreeUsed(db, networkIp));
 
   if (!guest) {
-    // Soft abuse guard: cap fresh guest accounts from the exact same IP in one UTC day at 5
-    const today = getUtcTodayKey();
-    const sameIpToday = db.guests.filter(
-      (g) => g.networkIp === networkIp && g.createdAt.startsWith(today)
-    ).length;
-    const startingCredits = sameIpToday >= 5 ? 2 : db.pricing.limits.guestCredits;
-
     guest = {
       id: generateUniqueId("GST"),
       deviceId: cleanDevice,
       networkIp: networkIp || "unknown",
       country: country === "IN" ? "IN" : "US",
-      creditsRemaining: startingCredits,
+      creditsRemaining: Math.min(guestLimit, ipRemaining),
       creditsUsed: 0,
       usageHistory: [],
       migratedToUserId: null,
@@ -622,10 +685,56 @@ export function findOrCreateGuest(deviceId: string, networkIp: string, country: 
     saveDb(db);
   } else {
     guest.networkIp = networkIp || guest.networkIp;
+    // Enforce the 5-credit-per-week-per-IP cap even across device resets
+    guest.creditsRemaining = Math.min(guest.creditsRemaining, ipRemaining);
     guest.updatedAt = now;
     saveDb(db);
   }
   return guest;
+}
+
+export function consumeGuestCredit(
+  guest: GuestRecord,
+  action: string,
+  networkIp: string
+): { allowed: boolean; creditsRemaining: number; creditsUsed: number; error?: string } {
+  const db = loadDb();
+  const guestLimit = Math.max(0, db.pricing.limits.guestCredits || 5);
+  const ipRemaining = Math.max(0, guestLimit - getIpWeeklyFreeUsed(db, networkIp));
+  const effectiveRemaining = Math.min(guest.creditsRemaining, ipRemaining);
+
+  if (effectiveRemaining <= 0) {
+    guest.creditsRemaining = 0;
+    saveDb(db);
+    return {
+      allowed: false,
+      creditsRemaining: 0,
+      creditsUsed: guest.creditsUsed,
+      error: "Free weekly limit reached (5 credits/week per user & network IP). Upgrade to continue.",
+    };
+  }
+
+  guest.creditsRemaining = Math.max(0, effectiveRemaining - 1);
+  guest.creditsUsed += 1;
+  guest.usageHistory.unshift({
+    id: `GUSE-${Date.now()}`,
+    action,
+    credits: 1,
+    ip: networkIp,
+    createdAt: new Date().toISOString(),
+  });
+  if (guest.usageHistory.length > MAX_USAGE_HISTORY) {
+    guest.usageHistory = guest.usageHistory.slice(0, MAX_USAGE_HISTORY);
+  }
+  guest.updatedAt = new Date().toISOString();
+  incrementIpWeeklyFreeUsed(db, networkIp, 1);
+  saveDb(db);
+
+  return {
+    allowed: true,
+    creditsRemaining: guest.creditsRemaining,
+    creditsUsed: guest.creditsUsed,
+  };
 }
 
 export function migrateGuestToAccount(deviceId: string, account: PlatformAccount): { migratedCredits: number; migratedEntries: number } {
@@ -722,9 +831,10 @@ export function isValidSemver(version: string): boolean {
 
 export function recordAccountUsage(account: PlatformAccount, action: string, credits: number, ip: string): void {
   const db = loadDb();
-  const today = getUtcTodayKey();
-  if (account.creditsDayKey !== today) {
-    account.creditsDayKey = today;
+  const isFree = isFreeTierAccount(account, db);
+  const periodKey = isFree ? getUtcWeekKey() : getUtcTodayKey();
+  if (account.creditsDayKey !== periodKey) {
+    account.creditsDayKey = periodKey;
     account.creditsUsedToday = 0;
   }
   const dailyLimit = getEffectiveDailyLimit(account, db);
@@ -734,6 +844,9 @@ export function recordAccountUsage(account: PlatformAccount, action: string, cre
     account.bonusCredits = Math.max(0, account.bonusCredits - credits);
   } else {
     account.creditsUsedToday += credits;
+  }
+  if (isFree) {
+    incrementIpWeeklyFreeUsed(db, ip || account.networkIp, credits);
   }
   account.usageHistory.unshift({
     id: generateUniqueId("USE"),

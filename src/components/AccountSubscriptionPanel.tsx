@@ -113,7 +113,7 @@ export function AccountSubscriptionPanel({
             {account.credits.remaining}
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-            {account.credits.usedToday} / {account.credits.dailyLimit} used today
+            {account.credits.usedToday} / {account.credits.dailyLimit} used {account.subscription.planId === "free" ? "this week" : "today"}
             {account.credits.bonusCredits > 0 ? ` (+${account.credits.bonusCredits} migrated)` : ""}
           </p>
         </div>

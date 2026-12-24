@@ -54,7 +54,7 @@ export function SuperAdminDashboardView({
   const [usUser, setUsUser] = useState(5);
   const [usAdmin, setUsAdmin] = useState(19);
   const [guestCredits, setGuestCredits] = useState(5);
-  const [freeDaily, setFreeDaily] = useState(15);
+  const [freeDaily, setFreeDaily] = useState(5);
   const [userDaily, setUserDaily] = useState(50);
   const [adminDaily, setAdminDaily] = useState(200);
   const [savingPricing, setSavingPricing] = useState(false);

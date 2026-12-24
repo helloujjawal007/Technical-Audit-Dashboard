@@ -1,11 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import crypto from "node:crypto";
-import { getClientIp } from "./rateLimiter.js";
+import { checkRateLimit, getClientIp } from "./rateLimiter.js";
 import {
   loadDb,
   saveDb,
   createAccount,
   findOrCreateGuest,
+  consumeGuestCredit,
+  getCreditsRemaining,
+  isFreeTierAccount,
   migrateGuestToAccount,
   sanitizeAccount,
   generateUniqueLoginKey,
@@ -167,10 +170,30 @@ function send(res: ServerResponse, status: number, body: unknown) {
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json");
   res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   res.end(JSON.stringify(body));
 }
 
-function readRawBody(req: IncomingMessage, maxBytes = 1024 * 1024): Promise<string> {
+function enforceRouteRateLimit(
+  res: ServerResponse,
+  key: string,
+  maxRequests: number,
+  windowMs: number
+): boolean {
+  const rl = checkRateLimit(key, maxRequests, windowMs);
+  res.setHeader("X-RateLimit-Remaining", String(rl.remaining));
+  if (!rl.allowed) {
+    res.setHeader("Retry-After", String(Math.ceil(rl.resetMs / 1000)));
+    send(res, 429, { error: "Too many requests. Please try again later." });
+    return false;
+  }
+  return true;
+}
+
+function readRawBody(req: IncomingMessage, maxBytes = 64 * 1024): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -221,7 +244,7 @@ function formatPricingResponse(country: "IN" | "US") {
         dailyCredits: db.pricing.limits.freeDailyCredits,
         features: [
           "Single-page & sitemap audits",
-          `${db.pricing.limits.freeDailyCredits} free credits per day`,
+          `${db.pricing.limits.freeDailyCredits} free credits per week (per user & network IP)`,
           "Screaming Frog, Ahrefs & Semrush views",
           "Unique login key & usage tracking",
         ],
@@ -381,32 +404,22 @@ export async function handlePlatformRoute(
     }
 
     if (urlPath === "/api/platform/guest/consume" && method === "POST") {
+      if (!enforceRouteRateLimit(res, `guest-consume:${clientIp}`, 20, 60 * 1000)) return true;
       const body = await parseJson(req);
-      const deviceId = typeof body.deviceId === "string" ? body.deviceId.trim() : deviceIdHeader;
+      const deviceId = typeof body.deviceId === "string" ? body.deviceId.trim().slice(0, 128) : deviceIdHeader.slice(0, 128);
       const action = typeof body.action === "string" ? body.action.slice(0, 80) : "audit";
       const country = detectCountryFromRequest(req);
       const guest = findOrCreateGuest(deviceId, clientIp, country);
-      if (guest.creditsRemaining <= 0) {
+      const result = consumeGuestCredit(guest, action, clientIp);
+      if (!result.allowed) {
         return send(res, 403, {
-          error: "Guest free credits exhausted. Register or upgrade to continue.",
+          error: result.error,
           creditsRemaining: 0,
         }), true;
       }
-      const db = loadDb();
-      guest.creditsRemaining = Math.max(0, guest.creditsRemaining - 1);
-      guest.creditsUsed += 1;
-      guest.usageHistory.unshift({
-        id: `GUSE-${Date.now()}`,
-        action,
-        credits: 1,
-        ip: clientIp,
-        createdAt: new Date().toISOString(),
-      });
-      guest.updatedAt = new Date().toISOString();
-      saveDb(db);
       return send(res, 200, {
-        creditsRemaining: guest.creditsRemaining,
-        creditsUsed: guest.creditsUsed,
+        creditsRemaining: result.creditsRemaining,
+        creditsUsed: result.creditsUsed,
       }), true;
     }
 
@@ -414,11 +427,12 @@ export async function handlePlatformRoute(
     // 3. Registration, Login Key Auth & Supabase Account Sync
     // ---------------------------------------------------------
     if (urlPath === "/api/platform/auth/register" && method === "POST") {
+      if (!enforceRouteRateLimit(res, `register:${clientIp}`, 5, 60 * 60 * 1000)) return true;
       const body = await parseJson(req);
       const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
-      const fullName = typeof body.fullName === "string" ? body.fullName.trim() : "";
-      const systemIp = typeof body.systemIp === "string" && body.systemIp.trim() ? body.systemIp.trim() : clientIp;
-      const deviceId = typeof body.deviceId === "string" ? body.deviceId.trim() : deviceIdHeader;
+      const fullName = typeof body.fullName === "string" ? body.fullName.trim().slice(0, 100) : "";
+      const systemIp = typeof body.systemIp === "string" && body.systemIp.trim() ? body.systemIp.trim().slice(0, 64) : clientIp;
+      const deviceId = typeof body.deviceId === "string" ? body.deviceId.trim().slice(0, 128) : deviceIdHeader.slice(0, 128);
       const country = detectCountryFromRequest(req, typeof body.country === "string" ? body.country : null);
 
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -448,6 +462,7 @@ export async function handlePlatformRoute(
     }
 
     if (urlPath === "/api/platform/auth/login-key" && method === "POST") {
+      if (!enforceRouteRateLimit(res, `login-key:${clientIp}`, 10, 15 * 60 * 1000)) return true;
       const body = await parseJson(req);
       const rawKey = typeof body.loginKey === "string" ? body.loginKey.trim().toUpperCase() : "";
       if (!rawKey) {
@@ -539,6 +554,7 @@ export async function handlePlatformRoute(
     }
 
     if (urlPath === "/api/platform/account/regenerate-key" && method === "POST") {
+      if (!enforceRouteRateLimit(res, `regen-key:${clientIp}`, 5, 15 * 60 * 1000)) return true;
       const caller = resolveCaller(req, verifyJwtSignature);
       if (!caller.authenticated || !caller.account) {
         return send(res, 401, { error: "Authentication required." }), true;
@@ -565,9 +581,15 @@ export async function handlePlatformRoute(
       const body = await parseJson(req);
       const action = typeof body.action === "string" ? body.action.slice(0, 80) : "audit";
       const db = loadDb();
-      const info = sanitizeAccount(caller.account, db).credits;
+      const info = getCreditsRemaining(caller.account, db, clientIp);
       if (info.remaining <= 0) {
-        return send(res, 403, { error: "Daily credits exhausted. Upgrade your plan to continue.", credits: info }), true;
+        const isFree = isFreeTierAccount(caller.account, db);
+        return send(res, 403, {
+          error: isFree
+            ? "Free weekly credits exhausted (5/week per user & network IP). Upgrade your plan to continue."
+            : "Daily credits exhausted. Upgrade your plan to continue.",
+          credits: info,
+        }), true;
       }
       recordAccountUsage(caller.account, action, 1, clientIp);
       return send(res, 200, { account: sanitizeAccount(caller.account, db) }), true;

@@ -456,7 +456,24 @@ function App() {
       if (guest) {
         await recordGuestCreditUsage(guest.ipKey);
         const updated = await getGuestCreditUsage(guest.ipKey);
-        setGuestCredits(updated.remaining);
+        let serverRemaining = updated.remaining;
+        try {
+          const headers = await getAuthHeaders();
+          const res = await fetch("/api/platform/guest/consume", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ action: actionType }),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as { creditsRemaining?: number };
+            if (typeof data.creditsRemaining === "number") {
+              serverRemaining = Math.min(serverRemaining, data.creditsRemaining);
+            }
+          }
+        } catch {
+          // non-fatal sync
+        }
+        setGuestCredits(serverRemaining);
         setCreditError(null);
         return { allowed: true };
       }
