@@ -138,7 +138,8 @@ export const DEFAULT_ADMIN_EMAILS = new Set([
   "ransh5035@gmail.com",
 ]);
 
-const DATA_DIR = path.resolve(process.cwd(), ".data");
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const DATA_DIR = IS_SERVERLESS ? "/tmp/.data" : path.resolve(process.cwd(), ".data");
 const DB_FILE = path.join(DATA_DIR, "platform-db.json");
 const SESSION_SECRET =
   (process.env.PLATFORM_SESSION_SECRET || "").trim() ||

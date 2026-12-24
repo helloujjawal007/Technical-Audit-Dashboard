@@ -25,6 +25,14 @@
       "destination": "/api/od/audit-request"
     },
     {
+      "source": "/api/platform/(.*)",
+      "destination": "/api/platform"
+    },
+    {
+      "source": "/api/billing/(.*)",
+      "destination": "/api/platform"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/$1"
     },
