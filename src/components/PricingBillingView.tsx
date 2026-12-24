@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import {
   platformApi,
+  setPlatformSessionToken,
   type CountryCode,
   type PlatformAccountView,
   type PricingPayload,
@@ -55,6 +56,15 @@ export function PricingBillingView({
   const [submittingUtr, setSubmittingUtr] = useState(false);
   const [copiedUpi, setCopiedUpi] = useState(false);
 
+  // Inline quick-checkout state for guests (never kicks user to login page)
+  const [pendingGuestCheckout, setPendingGuestCheckout] = useState<{
+    planId: "user" | "admin";
+    paymentMethod: "stripe" | "upi";
+  } | null>(null);
+  const [quickEmail, setQuickEmail] = useState("");
+  const [quickName, setQuickName] = useState("");
+  const [quickBusy, setQuickBusy] = useState(false);
+
   const loadPricing = useCallback(async (country: CountryCode) => {
     setLoading(true);
     setError(null);
@@ -72,47 +82,90 @@ export function PricingBillingView({
     loadPricing(detectedCountry);
   }, [detectedCountry, loadPricing]);
 
-  const handleSubscribe = async (planId: "user" | "admin", paymentMethod: "stripe" | "upi") => {
-    if (isGuest || !account) {
-      onRequestSignIn();
-      return;
+  const proceedCheckout = async (planId: "user" | "admin", paymentMethod: "stripe" | "upi") => {
+    const res = await platformApi.createCheckout({
+      planId,
+      paymentMethod,
+      country: detectedCountry,
+    });
+    if (res.provider === "stripe" && res.checkoutUrl) {
+      const link = document.createElement("a");
+      link.href = res.checkoutUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setNotice("Stripe Checkout opened in a new tab. Your subscription activates automatically once payment completes.");
+    } else if (res.provider === "upi_manual" && res.upiUri) {
+      setUpiSession({
+        planId,
+        upiUri: res.upiUri,
+        merchantUpi: res.merchantUpi || "",
+        merchantName: res.merchantName || "SEO Audit Pro",
+        amount: res.amount || (planId === "admin" ? 299 : 99),
+        note: res.note || "",
+      });
+    } else if (res.provider === "razorpay" && res.orderId) {
+      setNotice(
+        `Razorpay order ${res.orderId} created for ₹${res.amount}. Complete payment via Razorpay Checkout to activate automatically via webhook.`
+      );
     }
+  };
+
+  const handleSubscribe = async (planId: "user" | "admin", paymentMethod: "stripe" | "upi") => {
     setBusyPlan(`${planId}:${paymentMethod}`);
     setError(null);
     setNotice(null);
     try {
-      const res = await platformApi.createCheckout({
-        planId,
-        paymentMethod,
-        country: detectedCountry,
-      });
-      if (res.provider === "stripe" && res.checkoutUrl) {
-        const link = document.createElement("a");
-        link.href = res.checkoutUrl;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        setNotice("Stripe Checkout opened in a new tab. Your subscription activates automatically once payment completes.");
-      } else if (res.provider === "upi_manual" && res.upiUri) {
-        setUpiSession({
-          planId,
-          upiUri: res.upiUri,
-          merchantUpi: res.merchantUpi || "",
-          merchantName: res.merchantName || "SEO Audit Pro",
-          amount: res.amount || (planId === "admin" ? 199 : 49),
-          note: res.note || "",
-        });
-      } else if (res.provider === "razorpay" && res.orderId) {
-        setNotice(
-          `Razorpay order ${res.orderId} created for ₹${res.amount}. Complete payment via Razorpay Checkout to activate automatically via webhook.`
-        );
+      if (!account && !isGuest) {
+        try {
+          const synced = await platformApi.syncSupabaseAccount(detectedCountry);
+          onAccountUpdated(synced.account);
+        } catch {
+          setPendingGuestCheckout({ planId, paymentMethod });
+          return;
+        }
+      } else if (isGuest || !account) {
+        setPendingGuestCheckout({ planId, paymentMethod });
+        return;
       }
+
+      await proceedCheckout(planId, paymentMethod);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not start checkout.");
     } finally {
       setBusyPlan(null);
+    }
+  };
+
+  const handleQuickCheckoutSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingGuestCheckout) return;
+    const cleanEmail = quickEmail.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError("Please enter a valid email address to continue to payment.");
+      return;
+    }
+    setQuickBusy(true);
+    setError(null);
+    try {
+      const reg = await platformApi.register({
+        email: cleanEmail,
+        fullName: quickName.trim() || undefined,
+        country: detectedCountry,
+      });
+      setPlatformSessionToken(reg.token);
+      onAccountUpdated(reg.account);
+      const target = pendingGuestCheckout;
+      setPendingGuestCheckout(null);
+      setQuickEmail("");
+      setQuickName("");
+      await proceedCheckout(target.planId, target.paymentMethod);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not initialize checkout.");
+    } finally {
+      setQuickBusy(false);
     }
   };
 
@@ -426,6 +479,84 @@ export function PricingBillingView({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Inline Quick Checkout Modal (when guest clicks Pay without leaving Pricing page) */}
+      {pendingGuestCheckout && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Continue to {pendingGuestCheckout.paymentMethod === "upi" ? "UPI QR Payment" : "Stripe Checkout"}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Enter your email to link your {pendingGuestCheckout.planId === "admin" ? "Admin Plan" : "User Plan"} subscription and open payment right away.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingGuestCheckout(null)}
+                className="text-slate-400 hover:text-slate-600 text-xs font-bold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            <form onSubmit={handleQuickCheckoutSubmit} className="space-y-3">
+              <label className="block text-xs font-semibold text-slate-700">
+                Email Address *
+                <input
+                  type="email"
+                  required
+                  value={quickEmail}
+                  onChange={(e) => setQuickEmail(e.target.value)}
+                  placeholder="you@company.com"
+                  className="mt-1 w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs"
+                />
+              </label>
+              <label className="block text-xs font-semibold text-slate-700">
+                Full Name (optional)
+                <input
+                  type="text"
+                  value={quickName}
+                  onChange={(e) => setQuickName(e.target.value)}
+                  placeholder="Your name"
+                  className="mt-1 w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs"
+                />
+              </label>
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPendingGuestCheckout(null)}
+                  className="flex-1 py-2.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={quickBusy}
+                  className="flex-1 py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                >
+                  {quickBusy ? "Opening..." : "Continue to Pay"}
+                </button>
+              </div>
+            </form>
+
+            <div className="pt-2 border-t border-slate-100 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingGuestCheckout(null);
+                  onRequestSignIn();
+                }}
+                className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
+              >
+                Already have an account? Sign in instead
+              </button>
+            </div>
           </div>
         </div>
       )}
