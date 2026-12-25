@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import crypto from "node:crypto";
 import { checkRateLimit, getClientIp } from "./rateLimiter.js";
 import { syncAllSupabaseUsersToStore, syncTierToSupabaseSubscription } from "./supabaseAdminSync.js";
+import { notifyAdminOfPayment } from "./paymentNotifier.js";
 import {
   loadDb,
   saveDb,
@@ -830,6 +831,11 @@ export async function handlePlatformRoute(
         db.payments.unshift(payment);
       }
       saveDb(db);
+      await notifyAdminOfPayment({
+        event: "upi_reference_submitted",
+        payment,
+        account: caller.account,
+      });
       return send(res, 201, {
         payment,
         message: "UPI reference submitted for verification. Your subscription activates once verified.",
@@ -871,7 +877,7 @@ export async function handlePlatformRoute(
         meta.accountId &&
         (meta.planId === "user" || meta.planId === "admin")
       ) {
-        activateSubscription({
+        const { account, payment } = activateSubscription({
           accountId: meta.accountId,
           planId: meta.planId,
           currency: meta.currency === "INR" ? "INR" : "USD",
@@ -879,6 +885,11 @@ export async function handlePlatformRoute(
           provider: "stripe",
           externalSubId: obj?.subscription || obj?.id || null,
           externalPaymentId: obj?.id || null,
+        });
+        await notifyAdminOfPayment({
+          event: "payment_succeeded",
+          payment,
+          account,
         });
       }
       return send(res, 200, { received: true }), true;
@@ -902,7 +913,7 @@ export async function handlePlatformRoute(
         notes.accountId &&
         (notes.planId === "user" || notes.planId === "admin")
       ) {
-        activateSubscription({
+        const { account, payment } = activateSubscription({
           accountId: notes.accountId,
           planId: notes.planId,
           currency: "INR",
@@ -910,6 +921,11 @@ export async function handlePlatformRoute(
           provider: "razorpay",
           externalSubId: entity?.order_id || null,
           externalPaymentId: entity?.id || null,
+        });
+        await notifyAdminOfPayment({
+          event: "payment_succeeded",
+          payment,
+          account,
         });
       }
       return send(res, 200, { received: true }), true;
