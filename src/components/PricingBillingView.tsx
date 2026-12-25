@@ -215,14 +215,14 @@ export function PricingBillingView({
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200 self-start">
-          <Globe2 className="w-3.5 h-3.5 text-slate-400 ml-2 mr-1" />
+        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200 self-start w-full sm:w-auto">
+          <Globe2 className="w-3.5 h-3.5 text-slate-400 ml-2 mr-1 shrink-0" />
           {(["IN", "US"] as const).map((code) => (
             <button
               key={code}
               type="button"
               onClick={() => onCountryChange(code)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+              className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                 detectedCountry === code
                   ? "bg-white text-slate-900 shadow-xs"
                   : "text-slate-500 hover:text-slate-800"
@@ -298,7 +298,7 @@ export function PricingBillingView({
           <Loader2 className="w-6 h-6 animate-spin" />
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
           {pricing.plans.map((plan) => {
             const isCurrent = currentPlanId === plan.id && (plan.id === "free" || currentStatus === "active");
             const isAdminPlan = plan.id === "admin";
@@ -414,7 +414,7 @@ export function PricingBillingView({
           onClick={() => setUpiSession(null)}
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl p-6 space-y-4"
+            className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl p-5 sm:p-6 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="text-center space-y-1">
@@ -486,7 +486,7 @@ export function PricingBillingView({
       {/* Inline Quick Checkout Modal (when guest clicks Pay without leaving Pricing page) */}
       {pendingGuestCheckout && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl p-6 space-y-4">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto border border-slate-200 shadow-2xl p-5 sm:p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900">

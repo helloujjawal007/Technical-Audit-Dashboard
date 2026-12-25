@@ -65,7 +65,7 @@ export function UpgradeBanner({
       <button
         type="button"
         onClick={onUpgrade}
-        className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+        className={`w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
           exhausted || isExpired
             ? "bg-rose-600 hover:bg-rose-700 text-white"
             : "bg-blue-700 hover:bg-blue-800 text-white"
