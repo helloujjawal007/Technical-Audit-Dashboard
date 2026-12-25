@@ -364,9 +364,12 @@ export function loadDb(): PlatformDatabase {
           pricing.IN.adminMonthly = 1;
         }
       }
+      const accounts = Array.isArray(parsed.accounts)
+        ? parsed.accounts.map((a) => ({ ...a, bonusCredits: 0 }))
+        : [];
       cachedDb = {
         pricing,
-        accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
+        accounts,
         guests: Array.isArray(parsed.guests) ? parsed.guests : [],
         payments: Array.isArray(parsed.payments) ? parsed.payments : [],
         ipWeeklyFreeUsage:
@@ -496,7 +499,6 @@ export function getCreditsRemaining(account: PlatformAccount, db: PlatformDataba
   }
   const limit = getEffectiveDailyLimit(account, db);
   const accountRemaining = Math.max(0, limit - account.creditsUsedToday);
-  const totalUserRemaining = accountRemaining + (account.bonusCredits || 0);
 
   if (isFree) {
     const ipToCheck = networkIp || account.networkIp;
@@ -505,8 +507,8 @@ export function getCreditsRemaining(account: PlatformAccount, db: PlatformDataba
     return {
       usedToday: account.creditsUsedToday,
       dailyLimit: limit,
-      bonusCredits: account.bonusCredits || 0,
-      remaining: Math.min(totalUserRemaining, ipRemaining),
+      bonusCredits: 0,
+      remaining: Math.min(accountRemaining, ipRemaining),
       windowLabel: "week",
     };
   }
@@ -514,8 +516,8 @@ export function getCreditsRemaining(account: PlatformAccount, db: PlatformDataba
   return {
     usedToday: account.creditsUsedToday,
     dailyLimit: limit,
-    bonusCredits: account.bonusCredits || 0,
-    remaining: totalUserRemaining,
+    bonusCredits: 0,
+    remaining: accountRemaining,
     windowLabel: "day",
   };
 }
@@ -753,10 +755,9 @@ export function migrateGuestToAccount(deviceId: string, account: PlatformAccount
   const guest = db.guests.find((g) => g.deviceId === deviceId && !g.migratedToUserId);
   if (!guest) return { migratedCredits: 0, migratedEntries: 0 };
 
-  const migratedCredits = Math.max(0, guest.creditsRemaining);
   const migratedEntries = guest.usageHistory.length;
-
-  account.bonusCredits = (account.bonusCredits || 0) + migratedCredits;
+  // Credits are strictly fixed per tier with no carry-forward or migration
+  account.bonusCredits = 0;
   if (guest.usageHistory.length > 0) {
     account.usageHistory = [...guest.usageHistory, ...account.usageHistory].slice(0, MAX_USAGE_HISTORY);
   }
@@ -765,7 +766,7 @@ export function migrateGuestToAccount(deviceId: string, account: PlatformAccount
   guest.updatedAt = new Date().toISOString();
   saveDb(db);
 
-  return { migratedCredits, migratedEntries };
+  return { migratedCredits: 0, migratedEntries };
 }
 
 export function activateSubscription(params: {
@@ -847,14 +848,8 @@ export function recordAccountUsage(account: PlatformAccount, action: string, cre
     account.creditsDayKey = periodKey;
     account.creditsUsedToday = 0;
   }
-  const dailyLimit = getEffectiveDailyLimit(account, db);
-  if (account.creditsUsedToday < dailyLimit) {
-    account.creditsUsedToday += credits;
-  } else if (account.bonusCredits > 0) {
-    account.bonusCredits = Math.max(0, account.bonusCredits - credits);
-  } else {
-    account.creditsUsedToday += credits;
-  }
+  account.creditsUsedToday += credits;
+  account.bonusCredits = 0;
   if (isFree) {
     incrementIpWeeklyFreeUsed(db, ip || account.networkIp, credits);
   }

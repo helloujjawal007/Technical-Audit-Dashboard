@@ -56,7 +56,7 @@ export function UpgradeBanner({
           {remainingCredits !== null && !isExpired && (
             <p className="text-[11px] text-slate-600 mt-0.5 tabular-nums">
               Remaining credits: <strong className={exhausted ? "text-rose-700" : "text-slate-900"}>{remainingCredits}</strong> / {limitCredits}
-              {isGuest ? " (guest credits migrate automatically when you register)" : " today"}
+              {isGuest ? " (fixed weekly allowance, no carry-forward)" : " this week (no carry-forward)"}
             </p>
           )}
         </div>
