@@ -40,6 +40,7 @@ export async function syncAllSupabaseUsersToStore(): Promise<{ synced: number; c
       users?: Array<{
         id: string;
         email?: string;
+        phone?: string;
         user_metadata?: { full_name?: string; name?: string };
         created_at?: string;
       }>;
@@ -60,7 +61,7 @@ export async function syncAllSupabaseUsersToStore(): Promise<{ synced: number; c
     let synced = 0;
 
     for (const su of supaUsers) {
-      const email = (su.email || "").trim().toLowerCase();
+      const email = (su.email || "").trim().toLowerCase() || (su.phone ? `${su.phone.trim()}@phone.local` : "");
       if (!email) continue;
 
       const existing = db.accounts.find(

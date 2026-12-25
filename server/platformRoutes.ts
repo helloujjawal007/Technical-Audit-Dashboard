@@ -133,7 +133,9 @@ export function resolveCaller(req: IncomingMessage, verifyJwtSignature: VerifyJw
     if (!res.valid || !res.payload) {
       return { authenticated: false, account: null, role: "guest", email: null };
     }
-    const email = String(res.payload.email || "").trim().toLowerCase();
+    const rawEmail = String(res.payload.email || "").trim().toLowerCase();
+    const rawPhone = String(res.payload.phone || "").trim();
+    const email = rawEmail || (rawPhone ? `${rawPhone}@phone.local` : "");
     const sub = String(res.payload.sub || "").trim();
     if (!email) {
       return { authenticated: false, account: null, role: "guest", email: null };

@@ -23,6 +23,7 @@ import {
   FileText,
   Shield,
   ExternalLink,
+  Phone,
 } from "lucide-react";
 import { supabase, getAuthRedirectUrl } from "@/lib/supabase";
 import { invokeEdgeFunction } from "@/lib/api";
@@ -34,6 +35,7 @@ type AuthStep =
   | "choose"
   | "signup"
   | "signin"
+  | "phone"
   | "forgot"
   | "forgot_sent"
   | "reset";
@@ -181,6 +183,10 @@ export function AuthPage({
   const [selectedRole, setSelectedRole] = useState<AppRole>("user");
   const [signupTier, setSignupTier] = useState<"user" | "admin">("user");
   const [adminInviteCode, setAdminInviteCode] = useState("");
+  const [oauthLoading, setOauthLoading] = useState<"google" | "linkedin_oidc" | null>(null);
+  const [phoneInput, setPhoneInput] = useState("");
+  const [otpInput, setOtpInput] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
 
   // Input states
   const [email, setEmail] = useState("");
@@ -581,6 +587,82 @@ export function AuthPage({
     }
   };
 
+  const handleOAuthSignIn = async (provider: "google" | "linkedin_oidc") => {
+    if (loading || oauthLoading) return;
+    clearErrors();
+    setOauthLoading(provider);
+    try {
+      const { error: oauthErr } = await supabase.auth.signInWithOAuth({
+        provider,
+        options: {
+          redirectTo: getAuthRedirectUrl("/"),
+        },
+      });
+      if (oauthErr) {
+        setError(oauthErr.message || `Could not sign in with ${provider === "google" ? "Google" : "LinkedIn"}.`);
+        setOauthLoading(null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "OAuth sign-in failed. Please try again.");
+      setOauthLoading(null);
+    }
+  };
+
+  const handleSendPhoneOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loading) return;
+    clearErrors();
+    const cleaned = phoneInput.trim().replace(/[\s()-]/g, "");
+    if (!/^\+[1-9]\d{6,14}$/.test(cleaned)) {
+      setError("Enter phone number in international format with country code (e.g. +919876543210 or +14155552671).");
+      return;
+    }
+    setLoading(true);
+    try {
+      const { error: otpErr } = await supabase.auth.signInWithOtp({ phone: cleaned });
+      if (otpErr) {
+        setError(otpErr.message || "Could not send SMS OTP. Ensure Phone Auth is enabled in Supabase.");
+        return;
+      }
+      setPhoneInput(cleaned);
+      setOtpSent(true);
+      setInfo(`Verification code sent to ${cleaned}. Enter the 6-digit OTP below.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to send SMS OTP.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyPhoneOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loading) return;
+    clearErrors();
+    const cleanedPhone = phoneInput.trim().replace(/[\s()-]/g, "");
+    const cleanedOtp = otpInput.trim();
+    if (!/^\d{4,8}$/.test(cleanedOtp)) {
+      setError("Please enter the 6-digit SMS verification code.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const { error: verifyErr } = await supabase.auth.verifyOtp({
+        phone: cleanedPhone,
+        token: cleanedOtp,
+        type: "sms",
+      });
+      if (verifyErr) {
+        setError(verifyErr.message || "Invalid or expired OTP code.");
+        return;
+      }
+      onSelectLoginRole?.("user");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "OTP verification failed.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleResendConfirmation = async () => {
     const targetEmail = unconfirmedEmail || normalizeAuthEmail(email);
     if (!targetEmail || resendLoading || resendCooldown > 0) return;
@@ -936,7 +1018,7 @@ export function AuthPage({
                   className="w-full rounded-2xl bg-teal-600 text-white py-3.5 font-bold hover:bg-teal-700 transition flex items-center justify-center gap-2 shadow-md shadow-teal-600/20 cursor-pointer"
                 >
                   <LogIn className="w-4 h-4" />
-                  Sign In to Account
+                  Sign In with Email
                 </button>
 
                 <button
@@ -947,6 +1029,58 @@ export function AuthPage({
                   <UserPlus className="w-4 h-4 text-slate-500" />
                   Create New Account
                 </button>
+
+                {/* Google, LinkedIn & Phone Sign-In */}
+                <div className="grid grid-cols-3 gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={oauthLoading !== null}
+                    onClick={() => handleOAuthSignIn("google")}
+                    className="rounded-xl border border-slate-200 bg-white hover:bg-slate-50 py-2.5 px-2.5 text-xs font-bold text-slate-700 transition flex items-center justify-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                  >
+                    {oauthLoading === "google" ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-500" />
+                    ) : (
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" aria-hidden="true">
+                        <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+                        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
+                        <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+                        <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+                      </svg>
+                    )}
+                    Google
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={oauthLoading !== null}
+                    onClick={() => handleOAuthSignIn("linkedin_oidc")}
+                    className="rounded-xl border border-slate-200 bg-white hover:bg-slate-50 py-2.5 px-2.5 text-xs font-bold text-slate-700 transition flex items-center justify-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                  >
+                    {oauthLoading === "linkedin_oidc" ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-500" />
+                    ) : (
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="#0A66C2" aria-hidden="true">
+                        <path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286ZM5.337 7.433a2.062 2.062 0 0 1-2.063-2.065 2.064 2.064 0 1 1 2.063 2.065Zm1.782 13.019H3.555V9h3.564v11.452ZM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003Z" />
+                      </svg>
+                    )}
+                    LinkedIn
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearErrors();
+                      setOtpSent(false);
+                      setOtpInput("");
+                      setStep("phone");
+                    }}
+                    className="rounded-xl border border-slate-200 bg-white hover:bg-slate-50 py-2.5 px-2.5 text-xs font-bold text-slate-700 transition flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Phone className="w-3.5 h-3.5 text-teal-600" />
+                    Phone
+                  </button>
+                </div>
               </div>
 
               {/* Divider */}
@@ -966,6 +1100,110 @@ export function AuthPage({
                 Continue as Guest (5 Weekly Credits)
               </button>
             </div>
+          )}
+
+          {/* STEP: PHONE OTP SIGN IN */}
+          {step === "phone" && (
+            <form onSubmit={otpSent ? handleVerifyPhoneOtp : handleSendPhoneOtp} noValidate className="space-y-4">
+              <button
+                type="button"
+                onClick={() => {
+                  clearErrors();
+                  setOtpSent(false);
+                  setStep("choose");
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Back
+              </button>
+
+              <div>
+                <h2 className="text-xl font-black text-slate-800">Sign In with Phone</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Receive a one-time SMS verification code on your mobile number.
+                </p>
+              </div>
+
+              {info && (
+                <div className="flex gap-2.5 bg-emerald-50 border border-emerald-200 p-3.5 rounded-2xl text-emerald-800 text-xs" role="status">
+                  <CheckCircle2 className="w-4 h-4 mt-0.5 flex-shrink-0 text-emerald-600" />
+                  <span>{info}</span>
+                </div>
+              )}
+
+              {error && (
+                <div className="flex gap-2.5 bg-rose-50 border border-rose-200 p-3.5 rounded-2xl text-rose-700 text-xs" role="alert">
+                  <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0 text-rose-600" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="phone-input" className="text-xs font-bold text-slate-600 uppercase tracking-wider block mb-1">
+                  Phone Number (with country code) <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <Phone className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+                  <input
+                    id="phone-input"
+                    type="tel"
+                    value={phoneInput}
+                    disabled={otpSent}
+                    onChange={(e) => setPhoneInput(e.target.value)}
+                    placeholder="+919876543210"
+                    className="w-full pl-11 pr-4 py-3 rounded-xl border border-slate-200 text-sm font-medium text-slate-800 disabled:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+                  />
+                </div>
+              </div>
+
+              {otpSent && (
+                <div>
+                  <label htmlFor="otp-input" className="text-xs font-bold text-slate-600 uppercase tracking-wider block mb-1">
+                    SMS Verification Code <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    id="otp-input"
+                    type="text"
+                    inputMode="numeric"
+                    value={otpInput}
+                    onChange={(e) => setOtpInput(e.target.value)}
+                    placeholder="6-digit code"
+                    maxLength={8}
+                    className="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm font-mono tracking-widest text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+                  />
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full rounded-2xl bg-teal-600 text-white py-3.5 font-bold hover:bg-teal-700 transition flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              >
+                {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Phone className="w-4 h-4" />}
+                {loading
+                  ? otpSent
+                    ? "Verifying Code..."
+                    : "Sending OTP..."
+                  : otpSent
+                  ? "Verify & Sign In"
+                  : "Send SMS OTP"}
+              </button>
+
+              {otpSent && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOtpSent(false);
+                    setOtpInput("");
+                    clearErrors();
+                  }}
+                  className="w-full text-center text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  Change phone number
+                </button>
+              )}
+            </form>
           )}
 
           {/* STEP: SIGN IN */}
